@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { deleteCachedProvider, readCachedProvider } from "../cache.js";
+import { deleteCachedProvider, readCachedGeminiProvider } from "../cache.js";
 import { collapseHome, readJsonFile, readJsonFileResult } from "../lib/fs.js";
 import { providerFetch, readBoundedResponseBody } from "../lib/http.js";
 import { usableLiteralSecret } from "../lib/secret.js";
@@ -30,6 +30,12 @@ import {
   delegateCredentialRefresh,
   type RefreshDelegate,
 } from "./delegated-refresh.js";
+import {
+  clearGeminiReadingContextId,
+  geminiCacheContextId,
+  normalizeGeminiAccountEmail,
+  publishGeminiReadingContextId,
+} from "./gemini-cache-context.js";
 
 /**
  * Gemini CLI (Gemini Code Assist) quota.
@@ -44,7 +50,8 @@ import {
  * account's `loadCodeAssist` answer carries no project and marks the tier
  * `UNSUPPORTED_CLIENT`; its Gemini quota is then Antigravity's Gemini group,
  * so quota-axi reports the Gemini windows of a fresh Antigravity reading
- * (read through the `agy` provider's own read-only sources) instead.
+ * (read through the `agy` provider's own read-only sources) instead, and only
+ * when that reading names the same account the Gemini CLI is signed in to.
  */
 
 export const GEMINI_OAUTH_SOURCE = "oauth-file";
@@ -60,19 +67,26 @@ export const GEMINI_SIGN_IN_REQUIRED = "Gemini sign-in required";
 export const GEMINI_ACCESS_TOKEN_EXPIRED = "Gemini access token expired";
 export const GEMINI_TIER_MIGRATED =
   "Gemini CLI tier moved to Antigravity; Antigravity Gemini quota unavailable";
+export const GEMINI_ANTIGRAVITY_ACCOUNT_UNVERIFIED =
+  "Gemini CLI tier moved to Antigravity; the Antigravity reading could not be tied to the Gemini CLI account";
+export const GEMINI_ANTIGRAVITY_ACCOUNT_MISMATCH =
+  "Gemini CLI tier moved to Antigravity; Antigravity is signed in to a different account";
 
 /**
- * The Gemini CLI renews an expired access token on startup before it lists
- * sessions, rewriting `oauth_creds.json` itself. `--skip-trust` and the trust
- * variable keep an untrusted folder prompt from blocking, and the delegate runs
- * in the Gemini configuration directory so there is no project session there
- * for the CLI to summarize with a model call.
+ * The Gemini CLI renews an expired access token during startup authentication
+ * (`refreshAuth`), rewriting `oauth_creds.json` itself, before it handles any
+ * listing flag. `--list-extensions` then prints the installed extensions and
+ * exits, ahead of the session and prompt handling that can call a model
+ * (`--list-sessions` summarizes an unsummarized previous session first, so it
+ * is not used). `--skip-trust` and the trust variable keep an untrusted folder
+ * prompt from blocking, and the delegate runs in the Gemini configuration
+ * directory rather than whatever project quota-axi was started in.
  */
 function geminiCliRefreshDelegate(): RefreshDelegate {
   return {
     source: "gemini-cli-refresh",
     command: "gemini",
-    args: ["--skip-trust", "--list-sessions"],
+    args: ["--skip-trust", "--list-extensions"],
     waitBudgetMs: REQUEST_TIMEOUT_MS,
     env: { GEMINI_CLI_TRUST_WORKSPACE: "true" },
     cwd: geminiConfigDir(),
@@ -203,6 +217,7 @@ export async function fetchQuotaWithRuntime(
   runtime: GeminiRuntime,
 ): Promise<ProviderQuota> {
   const attempts: SourceAttempt[] = [];
+  clearGeminiReadingContextId();
   let credentials = readGeminiCredentials();
 
   if (credentials.status === "absent") {
@@ -232,6 +247,9 @@ export async function fetchQuotaWithRuntime(
     );
   }
 
+  // The account is known before the request, so a failed read can still
+  // serve exactly this login's own cached snapshot.
+  let contextId = publishContext(credentials);
   let outcome = await attemptCodeAssist(credentials, attempts);
 
   // Soft expiry the Gemini CLI can fix: hand the rotation back to the CLI that
@@ -254,6 +272,7 @@ export async function fetchQuotaWithRuntime(
       refresh.state.accessToken !== previousToken
     ) {
       credentials = refresh.state;
+      contextId = publishContext(credentials);
       outcome = await attemptCodeAssist(credentials, attempts);
     }
   }
@@ -266,9 +285,10 @@ export async function fetchQuotaWithRuntime(
         soft
           ? new GeminiFailure(GEMINI_ACCESS_TOKEN_EXPIRED, "expired")
           : new GeminiFailure(GEMINI_SIGN_IN_REQUIRED, "rejected"),
+        contextId,
       );
     }
-    return failure(attempts, outcome);
+    return failure(attempts, outcome, contextId);
   }
 
   const email =
@@ -287,7 +307,27 @@ export async function fetchQuotaWithRuntime(
     });
   }
 
-  return readMigratedTier(options, runtime, attempts, email);
+  return readMigratedTier(options, runtime, attempts, email, contextId);
+}
+
+/**
+ * Publishes the cache identity of the login about to be read, or clears it
+ * when the Gemini CLI recorded no active account: with no account there is
+ * nothing to tell one login's snapshot from another's, so none is written or
+ * served.
+ */
+function publishContext(
+  credentials: Extract<GeminiCredentials, { status: "resolved" }>,
+): string | undefined {
+  clearGeminiReadingContextId();
+  if (!credentials.email) return undefined;
+  const contextId = geminiCacheContextId(
+    geminiConfigDir(),
+    credentials.email,
+    configuredProjectId(),
+  );
+  publishGeminiReadingContextId(contextId);
+  return contextId;
 }
 
 type CodeAssistOutcome =
@@ -377,6 +417,7 @@ async function readMigratedTier(
   runtime: GeminiRuntime,
   attempts: SourceAttempt[],
   email: string | undefined,
+  contextId: string | undefined,
 ): Promise<ProviderQuota> {
   let antigravity: ProviderQuota | undefined;
   try {
@@ -384,35 +425,56 @@ async function readMigratedTier(
   } catch {
     antigravity = undefined;
   }
-  const fresh =
-    antigravity?.state.status === "fresh" && !antigravity.state.stale;
-  const windows = fresh
-    ? geminiWindowsFromAntigravity(antigravity?.windows ?? [])
-    : [];
-  if (!antigravity || windows.length === 0) {
+  const unavailable = (
+    error: string,
+    message: string = GEMINI_TIER_MIGRATED,
+  ): ProviderQuota => {
     attempts.push({
       source: GEMINI_ANTIGRAVITY_SOURCE,
       status: "failed",
-      error: fresh
-        ? "antigravity_no_gemini_windows"
-        : (antigravity?.state.error ?? "antigravity_unavailable"),
+      error,
       degraded: false,
     });
     return failure(
       attempts,
-      new GeminiFailure(GEMINI_TIER_MIGRATED, "unconfigured"),
+      new GeminiFailure(message, "unconfigured"),
+      contextId,
+    );
+  };
+  if (!antigravity) return unavailable("antigravity_unavailable");
+  if (antigravity.state.status !== "fresh" || antigravity.state.stale) {
+    return unavailable(antigravity.state.error ?? "antigravity_unavailable");
+  }
+  // Antigravity keeps its own sign-in. Its windows are this Gemini account's
+  // quota only when both tools name the same account; a reading that names no
+  // account (the `agy -p "/quota"` response does not) proves nothing either way.
+  const antigravityEmail = antigravity.account?.email;
+  if (!email || !antigravityEmail) {
+    return unavailable(
+      "antigravity_account_unverified",
+      GEMINI_ANTIGRAVITY_ACCOUNT_UNVERIFIED,
     );
   }
+  if (
+    normalizeGeminiAccountEmail(email) !==
+    normalizeGeminiAccountEmail(antigravityEmail)
+  ) {
+    return unavailable(
+      "antigravity_account_mismatch",
+      GEMINI_ANTIGRAVITY_ACCOUNT_MISMATCH,
+    );
+  }
+  const windows = geminiWindowsFromAntigravity(antigravity.windows);
+  if (windows.length === 0) return unavailable("antigravity_no_gemini_windows");
   attempts.push({ source: GEMINI_ANTIGRAVITY_SOURCE, status: "success" });
   const source: ProviderSource =
     antigravity.source === "cli-rpc" ? "cli-rpc" : "cli";
-  const accountEmail = email ?? antigravity.account?.email;
   return successProvider({
     provider: "gemini",
     label: LABEL,
     source,
     plan: antigravity.plan,
-    account: accountEmail ? { email: accountEmail } : undefined,
+    account: { email },
     windows,
     refreshedAt: antigravity.state.refreshedAt ?? nowIso(),
     sourcesTried: sourceNames(attempts),
@@ -420,11 +482,18 @@ async function readMigratedTier(
   });
 }
 
+/** Prefix of an Antigravity model-config window carried into a Gemini reading. */
+export const GEMINI_ANTIGRAVITY_MODEL_PREFIX = "antigravity_model:";
+
 /**
  * Antigravity's Gemini group, renamed onto the Gemini provider's own window
  * ids: `gemini_5h` and `gemini_weekly` become `five_hour` and `weekly`. Other
- * Gemini buckets (such as `gemini_argon_weekly`) and `model:*gemini*` windows
- * keep their Antigravity ids; Claude/GPT windows are not Gemini quota.
+ * Gemini buckets (such as `gemini_argon_weekly`) keep their Antigravity ids.
+ * Antigravity's fallback `model:*gemini*` model-config windows become
+ * `antigravity_model:*`: the `model:` namespace of a Gemini reading belongs to
+ * Code Assist buckets, whose per-model meaning `retrieveUserQuota` establishes,
+ * and Antigravity leaves its own model-config windows unresolved. Claude/GPT
+ * windows are not Gemini quota.
  */
 export function geminiWindowsFromAntigravity(
   windows: readonly QuotaWindow[],
@@ -435,11 +504,13 @@ export function geminiWindowsFromAntigravity(
       result.push({ ...window, id: "five_hour" });
     } else if (window.id === "gemini_weekly") {
       result.push({ ...window, id: "weekly" });
-    } else if (
-      window.id.startsWith("gemini_") ||
-      (window.id.startsWith("model:") && window.id.includes("gemini"))
-    ) {
+    } else if (window.id.startsWith("gemini_")) {
       result.push({ ...window });
+    } else if (window.id.startsWith("model:") && window.id.includes("gemini")) {
+      result.push({
+        ...window,
+        id: `${GEMINI_ANTIGRAVITY_MODEL_PREFIX}${window.id.slice("model:".length)}`,
+      });
     }
   }
   return result;
@@ -551,17 +622,26 @@ async function requestCodeAssistJson(
 function failure(
   attempts: SourceAttempt[],
   error: GeminiFailure,
+  contextId?: string,
 ): ProviderQuota {
   const sourcesTried = sourceNames(attempts);
   // An absent store or a rejected stored-valid token proves the cached login
-  // gone; everything else, soft expiry included, may still serve stale.
+  // gone; everything else, soft expiry included, may still serve stale. Only
+  // a snapshot stamped with this same home, account, and project is this
+  // login's to serve or retire; with no identity nothing is.
   const signOut = error.kind === "absent" || error.kind === "rejected";
+  const cached = contextId ? readCachedGeminiProvider(contextId) : undefined;
   const stale = staleUnlessSignOut(
-    readCachedProvider("gemini"),
+    cached,
     error.message,
     sourcesTried,
     attempts,
-    { definitive: signOut, retire: () => deleteCachedProvider("gemini") },
+    {
+      definitive: signOut,
+      retire: () => {
+        if (cached) deleteCachedProvider("gemini");
+      },
+    },
   );
   if (stale) {
     return error.kind === "expired"

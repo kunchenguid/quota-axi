@@ -207,8 +207,10 @@ function semanticsFor(
  * folded into a cross-model bound. A tier read through Antigravity carries that
  * vendor's Gemini group instead: `five_hour` and `weekly` jointly bound the
  * standard Gemini models at the `gemini` scope, exactly as Antigravity's own
- * `gemini` scope. Any other window, such as an Argon bucket that meters its
- * own model, stays unresolved and leaves the reading partial.
+ * `gemini` scope. Any other window stays unresolved and leaves the reading
+ * partial: an Argon bucket that meters its own model, and Antigravity's
+ * fallback model-config windows (`antigravity_model:*`), which Antigravity's
+ * own interpretation leaves unresolved too.
  */
 function geminiSemantics(
   windows: QuotaWindow[],
