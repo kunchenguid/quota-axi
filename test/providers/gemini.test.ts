@@ -210,7 +210,7 @@ function antigravityReading(
     fetchAntigravityQuota: vi.fn(async () => ({
       provider: "agy" as const,
       label: "Antigravity",
-      source: "cli" as const,
+      source: "cli-rpc" as const,
       plan: "Google AI Pro",
       // The loopback read names its account; Google emails are case-insensitive.
       account: { email: "Dev@Example.test" },
@@ -219,7 +219,7 @@ function antigravityReading(
         status: "fresh" as const,
         stale: false,
         refreshedAt: "2026-10-27T12:00:00.000Z",
-        sourcesTried: ["cli"],
+        sourcesTried: ["cli", "loopback"],
       },
       ...overrides,
     })),
@@ -362,7 +362,7 @@ describe("gemini fetchQuota", () => {
 
     expect(runtime.fetchAntigravityQuota).toHaveBeenCalledOnce();
     expect(result.state.status).toBe("fresh");
-    expect(result.source).toBe("cli");
+    expect(result.source).toBe("cli-rpc");
     expect(result.plan).toBe("Google AI Pro");
     expect(result.account).toEqual({ email: "dev@example.test" });
     expect(result.windows.map(({ id }) => id)).toEqual(["five_hour", "weekly"]);
@@ -456,6 +456,55 @@ describe("gemini fetchQuota", () => {
         status: "failed",
         error: "antigravity_account_unverified",
       });
+    },
+  );
+
+  it.each([
+    [
+      "Antigravity switched to another account",
+      { account: { email: "someone-else@example.test" } },
+      GEMINI_ANTIGRAVITY_ACCOUNT_MISMATCH,
+      "antigravity_account_mismatch",
+    ],
+    [
+      "Antigravity's reading names no account",
+      { source: "cli" as const, account: undefined },
+      GEMINI_ANTIGRAVITY_ACCOUNT_UNVERIFIED,
+      "antigravity_account_unverified",
+    ],
+    [
+      "Antigravity's reading carries no Gemini windows",
+      { windows: [] },
+      GEMINI_TIER_MIGRATED,
+      "antigravity_no_gemini_windows",
+    ],
+  ] as const)(
+    "neither serves nor retires this login's cached reading when %s",
+    async (_case, overrides, message, cause) => {
+      writeLiveCreds();
+      stubFetch((url) =>
+        url === LOAD_URL ? json(200, MIGRATED_LOAD) : json(404, {}),
+      );
+      const matched =
+        await createGeminiAdapter(antigravityReading()).fetchQuota(OPTIONS);
+      writeCachedProviders([matched]);
+      expect(readCachedProvider("gemini")?.windows).toHaveLength(2);
+
+      const result = await createGeminiAdapter(
+        antigravityReading(overrides),
+      ).fetchQuota(OPTIONS);
+
+      expect(result.state.status).toBe("unavailable");
+      expect(result.state.stale).toBe(false);
+      expect(result.source).toBe("unavailable");
+      expect(result.state.error).toBe(message);
+      expect(result.windows).toEqual([]);
+      expect(result.attempts?.at(-1)).toMatchObject({
+        source: "antigravity",
+        status: "failed",
+        error: cause,
+      });
+      expect(readCachedProvider("gemini")?.windows).toHaveLength(2);
     },
   );
 

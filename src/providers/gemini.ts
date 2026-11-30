@@ -307,7 +307,7 @@ export async function fetchQuotaWithRuntime(
     });
   }
 
-  return readMigratedTier(options, runtime, attempts, email, contextId);
+  return readMigratedTier(options, runtime, attempts, email);
 }
 
 /**
@@ -417,7 +417,6 @@ async function readMigratedTier(
   runtime: GeminiRuntime,
   attempts: SourceAttempt[],
   email: string | undefined,
-  contextId: string | undefined,
 ): Promise<ProviderQuota> {
   let antigravity: ProviderQuota | undefined;
   try {
@@ -435,11 +434,7 @@ async function readMigratedTier(
       error,
       degraded: false,
     });
-    return failure(
-      attempts,
-      new GeminiFailure(message, "unconfigured"),
-      contextId,
-    );
+    return failure(attempts, new GeminiFailure(message, "unconfigured"));
   };
   if (!antigravity) return unavailable("antigravity_unavailable");
   if (antigravity.state.status !== "fresh" || antigravity.state.stale) {
@@ -521,16 +516,17 @@ export function geminiWindowsFromAntigravity(
  * remaining fraction and reset the bucket reports. The payload states no cycle
  * length, so none is invented. A model reported more than once (one bucket per
  * token type) keeps its most-used bucket, so headroom is never overstated.
+ * A bucket with no `remainingFraction` is no reading, not zero: Gemini CLI
+ * 0.64.0 itself skips a bucket when `remainingFraction == null` and handles an
+ * explicit 0 separately, so an absent fraction is never turned into 0%.
  */
 export function normalizeCodeAssistQuota(raw: unknown): QuotaWindow[] {
   const byModel = new Map<string, QuotaWindow>();
   for (const entry of arrayValue(objectValue(raw)?.buckets)) {
     const bucket = objectValue(entry);
     if (!bucket) continue;
-    const modelId = stringValue(bucket.modelId) ?? stringValue(bucket.model_id);
-    const remaining =
-      numberValue(bucket.remainingFraction) ??
-      numberValue(bucket.remaining_fraction);
+    const modelId = stringValue(bucket.modelId);
+    const remaining = numberValue(bucket.remainingFraction);
     if (!modelId || remaining === undefined) continue;
     const percentUsed = clampPercent((1 - clampFraction(remaining)) * 100);
     const window: QuotaWindow = {
@@ -540,8 +536,7 @@ export function normalizeCodeAssistQuota(raw: unknown): QuotaWindow[] {
       percentUsed,
       percentRemaining: percentRemaining(percentUsed),
     };
-    const resetsAt =
-      parseEpochOrIso(bucket.resetTime) ?? parseEpochOrIso(bucket.reset_time);
+    const resetsAt = parseEpochOrIso(bucket.resetTime);
     if (resetsAt) window.resetsAt = resetsAt;
     const existing = byModel.get(modelId);
     if (!existing || (existing.percentUsed ?? 0) < percentUsed) {
@@ -625,10 +620,11 @@ function failure(
   contextId?: string,
 ): ProviderQuota {
   const sourcesTried = sourceNames(attempts);
-  // An absent store or a rejected stored-valid token proves the cached login
-  // gone; everything else, soft expiry included, may still serve stale. Only
-  // a snapshot stamped with this same home, account, and project is this
-  // login's to serve or retire; with no identity nothing is.
+  // A rejected stored-valid token proves the cached login gone; a transient
+  // failure or soft expiry may still serve stale. Only a snapshot stamped with
+  // this same home, account, and project is this login's to serve or retire.
+  // A caller that passes no identity (an absent or unreadable store, a tier
+  // moved to Antigravity) neither serves nor retires anything.
   const signOut = error.kind === "absent" || error.kind === "rejected";
   const cached = contextId ? readCachedGeminiProvider(contextId) : undefined;
   const stale = staleUnlessSignOut(
