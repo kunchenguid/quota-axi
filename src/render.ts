@@ -342,16 +342,16 @@ function providerStateRows(
 }
 
 /**
- * Why no scope is measurable. A plan the vendor answered for without any
- * window data names that reason and the plan, so it cannot read as a failed
- * read or a silent empty one.
+ * Why no scope is measurable. A plan whose usage the vendor has not reported
+ * yet names that reason and the plan, so it cannot read as a failed read or a
+ * silent empty one.
  */
 function noQuotaDetail(provider: ProviderQuota): string {
   const base = provider.state.error ?? "no measurable scope";
   const reason = provider.state.reason;
   if (!reason) return base;
   const plan =
-    reason === "plan_without_quota_windows" && provider.plan
+    reason === "usage_not_yet_reported" && provider.plan
       ? `${DETAIL_SEPARATOR}plan ${provider.plan}`
       : "";
   return `${base}${DETAIL_SEPARATOR}reason ${reason}${plan}`;

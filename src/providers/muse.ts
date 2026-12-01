@@ -78,7 +78,7 @@ const USER_AGENT = `quota-axi/${VERSION}`;
 const FIVE_HOUR_MINUTES = 300;
 const FIVE_HOURS_SECONDS = 18_000;
 const WEEK_SECONDS = 604_800;
-const PLAN_WITHOUT_QUOTA_WINDOWS = "plan_without_quota_windows";
+const USAGE_NOT_YET_REPORTED = "usage_not_yet_reported";
 
 /**
  * The only response keys that survive parsing. The key endpoint's body also
@@ -135,9 +135,11 @@ export type NormalizedMusePayload = {
   /**
    * An active subscription whose body carried no `subs_usage.window` or
    * `subs_usage.weekly` entry at all (omitted, null, or an empty object): a
-   * successful read of a plan without window data, not a failed read.
+   * successful read made before the account's first use in a new window, when
+   * Muse does not report the windows yet. Not a failed read, and not a plan
+   * without windows.
    */
-  planWithoutWindows?: true;
+  usageNotYetReported?: true;
 };
 
 type MuseDependencies = {
@@ -644,7 +646,7 @@ function emptyQuotaMarker(
     ...(payload.untrustedWindowIds.length > 0
       ? { untrustedWindowIds: payload.untrustedWindowIds }
       : {}),
-    ...(payload.planWithoutWindows ? { planWithoutWindows: true } : {}),
+    ...(payload.usageNotYetReported ? { usageNotYetReported: true } : {}),
   };
 }
 
@@ -662,8 +664,8 @@ function replayedEmptyQuota(emptyQuota: MuseEmptyQuota): MuseReading {
         stale: false,
         authStatus: "usable",
         refreshedAt: new Date(emptyQuota.refreshedAt).toISOString(),
-        ...(emptyQuota.planWithoutWindows
-          ? { reason: PLAN_WITHOUT_QUOTA_WINDOWS }
+        ...(emptyQuota.usageNotYetReported
+          ? { reason: USAGE_NOT_YET_REPORTED }
           : {}),
         ...(emptyQuota.untrustedWindowIds &&
         emptyQuota.untrustedWindowIds.length > 0
@@ -759,8 +761,8 @@ function freshReport(
       stale: false,
       authStatus: "usable",
       refreshedAt: new Date(reading.refreshedAt).toISOString(),
-      ...(payload.planWithoutWindows
-        ? { reason: PLAN_WITHOUT_QUOTA_WINDOWS }
+      ...(payload.usageNotYetReported
+        ? { reason: USAGE_NOT_YET_REPORTED }
         : {}),
       ...(payload.untrustedWindowIds.length > 0
         ? { untrustedWindowIds: payload.untrustedWindowIds }
@@ -795,8 +797,8 @@ function reusedReport(
       ...(snapshot.state.refreshedAt
         ? { refreshedAt: snapshot.state.refreshedAt }
         : {}),
-      ...(snapshot.state.reason === PLAN_WITHOUT_QUOTA_WINDOWS
-        ? { reason: PLAN_WITHOUT_QUOTA_WINDOWS }
+      ...(snapshot.state.reason === USAGE_NOT_YET_REPORTED
+        ? { reason: USAGE_NOT_YET_REPORTED }
         : {}),
       ...(snapshot.state.untrustedWindowIds
         ? { untrustedWindowIds: snapshot.state.untrustedWindowIds }
@@ -1050,7 +1052,8 @@ function rejectHttpFailure(response: Response, receivedAt: number): never {
  * already passed publishes no live window and is named there so the remaining
  * window cannot stand in as a definitive bound. An inactive subscription
  * reports no window at all. An active subscription with no usage entry at all
- * is flagged `planWithoutWindows` so the report names it.
+ * is flagged `usageNotYetReported` so the report names it: Muse reports the
+ * windows only once the account has used the current window.
  */
 export function normalizeMusePayload(
   payload: unknown,
@@ -1077,7 +1080,7 @@ export function normalizeMusePayload(
     // Omitted or null means the vendor supplied no windows. A present
     // non-object is untrusted because it cannot be read as usage.
     if (root.subs_usage != null) result.untrustedWindowIds.push("subs_usage");
-    return markPlanWithoutWindows(root, result);
+    return markUsageNotYetReported(root, result);
   }
 
   if (Object.hasOwn(usage, "window")) {
@@ -1121,17 +1124,19 @@ export function normalizeMusePayload(
       now,
     );
   }
-  return markPlanWithoutWindows(root, result);
+  return markUsageNotYetReported(root, result);
 }
 
 /**
  * Names the observed shape instead of leaving a silent empty reading: an
- * active subscription whose body carried neither usage entry is a plan
- * without window data (live Muse Code Power Usage mint bodies omit
- * `subs_usage` entirely). Any entry that was present but unusable is already
- * named in `untrustedWindowIds` and is not this case.
+ * active subscription whose body carried neither usage entry has not had its
+ * usage reported yet. Live Muse Code Power Usage mint bodies omit `subs_usage`
+ * until the account's first model turn in a new window, then carry both the
+ * 300-minute `window` and the `weekly` entry; the Muse CLI's own `muse usage`
+ * names the earlier state `server_sent_no_usage`. Any entry that was present
+ * but unusable is already named in `untrustedWindowIds` and is not this case.
  */
-function markPlanWithoutWindows(
+function markUsageNotYetReported(
   root: Record<string, unknown>,
   result: NormalizedMusePayload,
 ): NormalizedMusePayload {
@@ -1140,7 +1145,7 @@ function markPlanWithoutWindows(
     result.windows.length === 0 &&
     result.untrustedWindowIds.length === 0
   )
-    result.planWithoutWindows = true;
+    result.usageNotYetReported = true;
   return result;
 }
 

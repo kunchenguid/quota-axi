@@ -71,11 +71,12 @@ export type ProviderStateReason =
   | "credentials_expired"
   | "inference_opt_in_required"
   /**
-   * A successful read of an active plan whose vendor response carried no
-   * window data at all: the empty `windows` is the vendor's answer, not a
-   * failed read. `plan` names the plan.
+   * A successful read of an active plan whose vendor response has not
+   * reported its usage windows yet (Muse omits them until the account's first
+   * use in a new window): the empty `windows` is the vendor's answer, not a
+   * failed read, and not a plan without windows. `plan` names the plan.
    */
-  | "plan_without_quota_windows";
+  | "usage_not_yet_reported";
 
 export type QuotaPaceStatus = "ahead" | "on_pace" | "behind" | "unknown";
 

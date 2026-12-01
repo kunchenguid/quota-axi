@@ -72,9 +72,17 @@ const INACTIVE = fixture("inactive");
 /**
  * Live Muse Code 1.4.25 `Muse Code Power Usage` mint body (2026-12-01, #405):
  * the real key set and non-secret values, every account or key value replaced
- * by a sentinel. `subs_usage` is omitted entirely.
+ * by a sentinel. `subs_usage` is omitted entirely: the account had no model
+ * turn in the current five-hour or weekly window yet.
  */
 const POWER_USAGE = fixture("power-usage");
+/**
+ * The same account's live mint body after one model turn (2026-12-01T04:32Z):
+ * `subs_usage` now carries the 300-minute `window`, the `weekly` block, and the
+ * tier id (sentinel). Usage figures and resets are the live values.
+ */
+const POWER_USAGE_WINDOWED = fixture("power-usage-windowed");
+const POWER_USAGE_CAPTURED_AT = Date.parse("2026-12-01T04:32:16.000Z");
 /** Muse Code 1.4.0 Power Usage mint: active plan, `subs_usage` omitted. */
 const EMPTY_ACTIVE = {
   api_key: "SENTINEL-MUSE-ISSUED-KEY-must-never-appear",
@@ -987,7 +995,7 @@ describe("Muse payload normalization", () => {
     });
   });
 
-  it("treats omitted, null, or empty subs_usage as a plan without window data, not untrusted", () => {
+  it("treats omitted, null, or empty subs_usage as usage not yet reported, not untrusted", () => {
     for (const payload of [
       { is_subs_active: true, subs_tier_name: "pro" },
       { is_subs_active: true, subs_tier_name: "pro", subs_usage: null },
@@ -997,21 +1005,50 @@ describe("Muse payload normalization", () => {
         plan: "pro",
         windows: [],
         untrustedWindowIds: [],
-        planWithoutWindows: true,
+        usageNotYetReported: true,
       });
     }
   });
 
-  it("marks the live Power Usage mint body as a plan without window data", () => {
+  it("marks the live pre-use Power Usage mint body as usage not yet reported", () => {
     expect(normalizeMusePayload(POWER_USAGE, NOW)).toEqual({
       plan: "Muse Code Power Usage",
       windows: [],
       untrustedWindowIds: [],
-      planWithoutWindows: true,
+      usageNotYetReported: true,
     });
   });
 
-  it("does not call an inactive, windowed, or unparsed reading a plan without window data", () => {
+  it("reads the live post-use Power Usage mint body as both windows", () => {
+    expect(
+      normalizeMusePayload(POWER_USAGE_WINDOWED, POWER_USAGE_CAPTURED_AT),
+    ).toEqual({
+      plan: "Muse Code Power Usage",
+      windows: [
+        {
+          id: "five_hour",
+          label: "session",
+          kind: "session",
+          windowSeconds: 18_000,
+          percentUsed: 0,
+          percentRemaining: 100,
+          resetsAt: "2026-12-01T09:26:12.000Z",
+        },
+        {
+          id: "weekly",
+          label: "week",
+          kind: "weekly",
+          windowSeconds: 604_800,
+          percentUsed: 0,
+          percentRemaining: 100,
+          resetsAt: "2026-12-07T00:00:00.000Z",
+        },
+      ],
+      untrustedWindowIds: [],
+    });
+  });
+
+  it("does not call an inactive, windowed, or unparsed reading usage not yet reported", () => {
     for (const payload of [
       INACTIVE,
       KEY_RESPONSE,
@@ -1028,7 +1065,7 @@ describe("Muse payload normalization", () => {
       { subs_usage: null },
     ]) {
       expect(
-        normalizeMusePayload(payload, NOW).planWithoutWindows,
+        normalizeMusePayload(payload, NOW).usageNotYetReported,
       ).toBeUndefined();
     }
   });
@@ -1067,7 +1104,7 @@ describe("Muse payload normalization", () => {
     expect(report.plan).toBe("pro");
     expect(report.windows).toEqual([]);
     expect(report.state.untrustedWindowIds).toBeUndefined();
-    expect(report.state.reason).toBe("plan_without_quota_windows");
+    expect(report.state.reason).toBe("usage_not_yet_reported");
     expect(report.state.error).toBeUndefined();
     const serialized = JSON.stringify(report);
     for (const sentinel of SENTINELS)
@@ -1221,7 +1258,7 @@ describe("Muse quota semantics", () => {
   });
 });
 
-describe("Muse plan without window data (#405)", () => {
+describe("Muse usage not yet reported (#405)", () => {
   const originalMuse = PROVIDERS.muse;
   afterEach(() => {
     PROVIDERS.muse = originalMuse;
@@ -1243,7 +1280,7 @@ describe("Muse plan without window data (#405)", () => {
         status: "fresh",
         stale: false,
         authStatus: "usable",
-        reason: "plan_without_quota_windows",
+        reason: "usage_not_yet_reported",
       },
       quotaSemantics: { status: "unknown", effectiveAvailability: [] },
     });
@@ -1251,6 +1288,9 @@ describe("Muse plan without window data (#405)", () => {
     expect(report.state.untrustedWindowIds).toBeUndefined();
     expect(report.quotaSemantics?.description).toContain("`subs_usage`");
     expect(report.quotaSemantics?.description).toContain("not a failed read");
+    expect(report.quotaSemantics?.description).toContain(
+      "first use in a new window",
+    );
     const serialized = JSON.stringify(report);
     for (const sentinel of SENTINELS)
       expect(serialized).not.toContain(sentinel);
@@ -1258,11 +1298,49 @@ describe("Muse plan without window data (#405)", () => {
     expect(serialized).not.toContain("SENTINEL-TIER-ID02");
   });
 
-  it("a windowed reading carries no plan-without-windows reason", async () => {
+  it("a windowed reading carries no usage-not-yet-reported reason", async () => {
     const report = await testAdapter().fetchQuota(OPTIONS);
 
     expect(report.windows).toHaveLength(2);
     expect(report.state.reason).toBeUndefined();
+  });
+
+  it("reports the windows, and drops the reason, once Muse reports usage", async () => {
+    useDiskCache();
+    let now = POWER_USAGE_CAPTURED_AT - MUSE_KEY_READ_INTERVAL_MS;
+    const request = sequentialFetch([
+      jsonResponse(POWER_USAGE),
+      jsonResponse(POWER_USAGE_WINDOWED),
+    ]);
+    const adapter = () => diskAdapter({ fetch: request, now: () => now });
+
+    const before = await adapter().fetchQuota(OPTIONS);
+    writeCachedProviders([before]);
+    now = POWER_USAGE_CAPTURED_AT;
+    const after = withQuotaSemantics(
+      await adapter().fetchQuota(OPTIONS),
+      new Date(now).toISOString(),
+    );
+
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(before.state.reason).toBe("usage_not_yet_reported");
+    expect(after).toMatchObject({
+      source: "api",
+      plan: "Muse Code Power Usage",
+      state: { status: "fresh", authStatus: "usable" },
+      quotaSemantics: { status: "known" },
+    });
+    expect(after.state.reason).toBeUndefined();
+    expect(
+      after.windows.map(({ id, percentRemaining }) => [id, percentRemaining]),
+    ).toEqual([
+      ["five_hour", 100],
+      ["weekly", 100],
+    ]);
+    const serialized = JSON.stringify(after);
+    for (const sentinel of SENTINELS)
+      expect(serialized).not.toContain(sentinel);
+    expect(serialized).not.toContain("SENTINEL-TIER-ID02");
   });
 
   it("keeps the reason when the empty reading replays inside the interval", async () => {
@@ -1284,7 +1362,7 @@ describe("Muse plan without window data (#405)", () => {
       state: {
         status: "fresh",
         authStatus: "usable",
-        reason: "plan_without_quota_windows",
+        reason: "usage_not_yet_reported",
         refreshedAt: first.state.refreshedAt,
       },
     });
@@ -1301,12 +1379,12 @@ describe("Muse plan without window data (#405)", () => {
     ).toEqual({
       refreshedAt: new Date(NOW).toISOString(),
       plan: "Muse Code Power Usage",
-      planWithoutWindows: true,
+      usageNotYetReported: true,
     });
     for (const sentinel of SENTINELS) expect(raw).not.toContain(sentinel);
   });
 
-  it("does not replay an inactive subscription as a plan without window data", async () => {
+  it("does not replay an inactive subscription as usage not yet reported", async () => {
     useDiskCache();
     let now = NOW;
     const request = sequentialFetch([jsonResponse(INACTIVE)]);
@@ -1337,7 +1415,7 @@ describe("Muse plan without window data (#405)", () => {
     PROVIDERS.muse = adapter();
     const toon = await capture(["--provider", "muse"]);
     expect(toon).toContain(
-      "muse,all,no_quota,no measurable scope · reason plan_without_quota_windows · plan Muse Code Power Usage (auth usable),none",
+      "muse,all,no_quota,no measurable scope · reason usage_not_yet_reported · plan Muse Code Power Usage (auth usable),none",
     );
 
     PROVIDERS.muse = adapter();
@@ -1351,7 +1429,7 @@ describe("Muse plan without window data (#405)", () => {
       state: {
         status: "fresh",
         authStatus: "usable",
-        reason: "plan_without_quota_windows",
+        reason: "usage_not_yet_reported",
       },
     });
     for (const sentinel of SENTINELS) {

@@ -193,7 +193,7 @@ function semanticsFor(
         provider.windows,
         provider.state.untrustedWindowIds ?? [],
         generatedAt,
-        provider.state.reason === "plan_without_quota_windows",
+        provider.state.reason === "usage_not_yet_reported",
       );
     case "higgsfield":
       return higgsfieldSemantics(provider.windows, generatedAt);
@@ -214,17 +214,17 @@ function museSemantics(
   windows: QuotaWindow[],
   untrustedWindowIds: string[],
   generatedAt: string,
-  planWithoutWindows = false,
+  usageNotYetReported = false,
 ): QuotaSemantics {
   if (
-    planWithoutWindows &&
+    usageNotYetReported &&
     windows.length === 0 &&
     untrustedWindowIds.length === 0
   ) {
     return {
       status: "unknown",
       description:
-        "Muse's key endpoint answered successfully for the active plan named in `plan`, but its body carried no `subs_usage` window data (no `window` or `weekly` entry), so this plan publishes no quota windows and effective remaining is unknown. This is the vendor's answer, not a failed read.",
+        "Muse's key endpoint answered successfully for the active plan named in `plan`, but has not reported its `subs_usage` windows yet (no `window` or `weekly` entry). Muse reports the five-hour and weekly windows only after the account's first use in a new window, so effective remaining is unknown until then and is not filled in as 0% used. This is not a plan without windows. This is the vendor's answer, not a failed read.",
       effectiveAvailability: [],
     };
   }
