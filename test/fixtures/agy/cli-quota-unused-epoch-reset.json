@@ -1,0 +1,52 @@
+{
+  "conversation_id": "",
+  "status": "SUCCESS",
+  "response": "Gemini Models\tWeekly Limit Remaining\t99%\t2026-12-08T16:04:57Z\nGemini Models\tFive Hour Limit Remaining\t98%\t2026-12-01T21:04:57Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t1970-01-01T00:00:00Z\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n",
+  "command": {
+    "name": "usage",
+    "data": {
+      "groups": [
+        {
+          "name": "Gemini Models",
+          "buckets": [
+            {
+              "id": "gemini-weekly",
+              "name": "Weekly Limit Remaining",
+              "description": "You have used some of your weekly limit, it will fully refresh in 6 days, 23 hours.",
+              "window": "weekly",
+              "remaining_fraction": 0.9874849915504456,
+              "reset_time": "2026-12-08T16:04:57Z"
+            },
+            {
+              "id": "gemini-5h",
+              "name": "Five Hour Limit Remaining",
+              "description": "You have used some of your 5-hour limit, it will fully refresh in 4 hours, 57 minutes.",
+              "window": "5h",
+              "remaining_fraction": 0.979973316192627,
+              "reset_time": "2026-12-01T21:04:57Z"
+            }
+          ]
+        },
+        {
+          "name": "Claude and GPT models",
+          "buckets": [
+            {
+              "id": "3p-weekly",
+              "name": "Weekly Limit Remaining",
+              "window": "weekly",
+              "remaining_fraction": 1,
+              "reset_time": "1970-01-01T00:00:00Z"
+            },
+            {
+              "id": "3p-5h",
+              "name": "Five Hour Limit Remaining",
+              "window": "5h",
+              "remaining_fraction": 1,
+              "reset_time": "1970-01-01T00:00:00Z"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

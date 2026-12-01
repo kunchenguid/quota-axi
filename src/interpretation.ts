@@ -20,7 +20,7 @@ export function markAgyStaleIfExpiredReset(
   const hasExpired = provider.windows.some((w) => {
     if (!w.resetsAt) return false;
     const ms = Date.parse(w.resetsAt);
-    return Number.isFinite(ms) && ms <= nowMs;
+    return Number.isFinite(ms) && ms > 0 && ms <= nowMs;
   });
   if (
     hasExpired &&

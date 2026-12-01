@@ -37,7 +37,7 @@ import {
 } from "../../src/providers/agy.js";
 import { providerPresence } from "../../src/lib/source-attempts.js";
 import { withQuotaSemantics } from "../../src/interpretation.js";
-import type { ProviderQuota } from "../../src/types.js";
+import { SELECTION_SCALAR_KEY, type ProviderQuota } from "../../src/types.js";
 
 const originalXdgCacheHome = process.env.XDG_CACHE_HOME;
 const originalPath = process.env.PATH;
@@ -233,6 +233,125 @@ describe("Antigravity quota parsing", () => {
       ["claude_gpt_5h", 18_000],
       ["claude_gpt_weekly", 604_800],
     ]);
+  });
+
+  it("omits Unix epoch sentinel reset_time on unused buckets so sibling scopes stay fresh and compute spendPriority", () => {
+    const result = normalizeAgyPrintUsage(
+      fixture("cli-quota-unused-epoch-reset.json"),
+    );
+
+    expect(result?.windows).toMatchObject([
+      {
+        id: "gemini_5h",
+        percentUsed: 2,
+        percentRemaining: 98,
+        windowSeconds: 18_000,
+        resetsAt: "2026-12-01T21:04:57.000Z",
+      },
+      {
+        id: "gemini_weekly",
+        percentUsed: 1,
+        percentRemaining: 99,
+        windowSeconds: 604_800,
+        resetsAt: "2026-12-08T16:04:57.000Z",
+      },
+      {
+        id: "claude_gpt_5h",
+        percentUsed: 0,
+        percentRemaining: 100,
+        windowSeconds: 18_000,
+      },
+      {
+        id: "claude_gpt_weekly",
+        percentUsed: 0,
+        percentRemaining: 100,
+        windowSeconds: 604_800,
+      },
+    ]);
+    expect(result?.windows[2]?.resetsAt).toBeUndefined();
+    expect(result?.windows[3]?.resetsAt).toBeUndefined();
+
+    const interpreted = withQuotaSemantics(
+      {
+        provider: "agy",
+        label: "Antigravity",
+        source: "cli",
+        windows: result?.windows ?? [],
+        attempts: [{ source: "cli", status: "success" }],
+        state: {
+          status: "fresh",
+          stale: false,
+          refreshedAt: "2026-12-01T16:06:24.129Z",
+          sourcesTried: ["cli"],
+        },
+      },
+      "2026-12-01T16:06:24.129Z",
+    );
+
+    expect(interpreted.state.status).toBe("fresh");
+    expect(interpreted.state.stale).toBe(false);
+    expect(interpreted.quotaSemantics?.status).toBe("known");
+    const gemini = interpreted.quotaSemantics?.effectiveAvailability.find(
+      (item) => item.scope === "gemini",
+    );
+    expect(gemini?.status).toBe("known");
+    expect(gemini?.effectivePercentRemaining).toBe(98);
+    expect(gemini?.selection?.status).toBe("known");
+    expect(typeof gemini?.selection?.[SELECTION_SCALAR_KEY]).toBe("number");
+    const claudeGpt = interpreted.quotaSemantics?.effectiveAvailability.find(
+      (item) => item.scope === "claude_gpt",
+    );
+    expect(claudeGpt?.status).toBe("known");
+    expect(claudeGpt?.effectivePercentRemaining).toBe(100);
+    expect(claudeGpt?.selection).toEqual({ status: "unknown" });
+  });
+
+  it("omits numeric epoch-0 and 1970 reset sentinels in summary and user-status normalization", () => {
+    const summary = normalizeAgyQuotaSummary({
+      groups: [
+        {
+          displayName: "Gemini Models",
+          buckets: [
+            {
+              bucketId: "gemini-5h",
+              window: "5h",
+              remainingFraction: 1,
+              resetTime: 0,
+            },
+            {
+              bucketId: "gemini-weekly",
+              window: "weekly",
+              remainingFraction: 0.9,
+              resetTime: "2026-12-08T16:04:57Z",
+            },
+          ],
+        },
+      ],
+    });
+    expect(summary?.windows[0]?.resetsAt).toBeUndefined();
+    expect(summary?.windows[1]?.resetsAt).toBe("2026-12-08T16:04:57.000Z");
+
+    const userStatus = normalizeAgyUserStatus({
+      userStatus: {
+        cascadeModelConfigData: {
+          clientModelConfigs: [
+            {
+              label: "Unused Model",
+              modelOrAlias: { model: "unused-model" },
+              quotaInfo: {
+                remainingFraction: 1,
+                resetTime: "1970-01-01T00:00:00Z",
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(userStatus?.windows[0]).toMatchObject({
+      id: "model:unused_model",
+      percentRemaining: 100,
+    });
+    expect(userStatus?.windows[0]?.resetsAt).toBeUndefined();
   });
 
   it("falls back to model windows from user status payloads", () => {
