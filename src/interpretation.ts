@@ -193,6 +193,7 @@ function semanticsFor(
         provider.windows,
         provider.state.untrustedWindowIds ?? [],
         generatedAt,
+        provider.state.reason === "plan_without_quota_windows",
       );
     case "higgsfield":
       return higgsfieldSemantics(provider.windows, generatedAt);
@@ -213,7 +214,20 @@ function museSemantics(
   windows: QuotaWindow[],
   untrustedWindowIds: string[],
   generatedAt: string,
+  planWithoutWindows = false,
 ): QuotaSemantics {
+  if (
+    planWithoutWindows &&
+    windows.length === 0 &&
+    untrustedWindowIds.length === 0
+  ) {
+    return {
+      status: "unknown",
+      description:
+        "Muse's key endpoint answered successfully for the active plan named in `plan`, but its body carried no `subs_usage` window data (no `window` or `weekly` entry), so this plan publishes no quota windows and effective remaining is unknown. This is the vendor's answer, not a failed read.",
+      effectiveAvailability: [],
+    };
+  }
   const bounds = windows.filter(({ id }) => MUSE_ACCOUNT_WINDOW_IDS.has(id));
   // The two windows jointly bound every model. A live weekly (or five-hour)
   // figure alone is not a complete bound: the missing partner may still gate

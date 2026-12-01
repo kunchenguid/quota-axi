@@ -38,6 +38,8 @@ export type MuseEmptyQuota = {
   refreshedAt: number;
   plan?: string;
   untrustedWindowIds?: readonly string[];
+  /** The active plan's body carried no window data at all. */
+  planWithoutWindows?: true;
 };
 
 export type MuseKeyRead = {
@@ -231,6 +233,9 @@ function copyEmptyQuota(
     refreshedAt: empty.refreshedAt,
     ...(plan ? { plan } : {}),
     ...(untrustedWindowIds ? { untrustedWindowIds } : {}),
+    ...(empty.planWithoutWindows === true && !untrustedWindowIds
+      ? { planWithoutWindows: true as const }
+      : {}),
   };
 }
 
@@ -241,6 +246,7 @@ function serializeEmptyQuota(empty: MuseEmptyQuota): Record<string, unknown> {
     ...(empty.untrustedWindowIds && empty.untrustedWindowIds.length > 0
       ? { untrustedWindowIds: [...empty.untrustedWindowIds] }
       : {}),
+    ...(empty.planWithoutWindows ? { planWithoutWindows: true } : {}),
   };
 }
 
@@ -258,6 +264,9 @@ function parseEmptyQuota(raw: unknown): MuseEmptyQuota | undefined {
     refreshedAt,
     ...(plan ? { plan } : {}),
     ...(untrustedWindowIds ? { untrustedWindowIds } : {}),
+    ...(entry.planWithoutWindows === true && !untrustedWindowIds
+      ? { planWithoutWindows: true as const }
+      : {}),
   };
 }
 

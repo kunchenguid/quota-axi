@@ -78,6 +78,7 @@ const USER_AGENT = `quota-axi/${VERSION}`;
 const FIVE_HOUR_MINUTES = 300;
 const FIVE_HOURS_SECONDS = 18_000;
 const WEEK_SECONDS = 604_800;
+const PLAN_WITHOUT_QUOTA_WINDOWS = "plan_without_quota_windows";
 
 /**
  * The only response keys that survive parsing. The key endpoint's body also
@@ -131,6 +132,12 @@ export type NormalizedMusePayload = {
   plan?: string;
   windows: QuotaWindow[];
   untrustedWindowIds: string[];
+  /**
+   * An active subscription whose body carried no `subs_usage.window` or
+   * `subs_usage.weekly` entry at all (omitted, null, or an empty object): a
+   * successful read of a plan without window data, not a failed read.
+   */
+  planWithoutWindows?: true;
 };
 
 type MuseDependencies = {
@@ -637,6 +644,7 @@ function emptyQuotaMarker(
     ...(payload.untrustedWindowIds.length > 0
       ? { untrustedWindowIds: payload.untrustedWindowIds }
       : {}),
+    ...(payload.planWithoutWindows ? { planWithoutWindows: true } : {}),
   };
 }
 
@@ -654,6 +662,9 @@ function replayedEmptyQuota(emptyQuota: MuseEmptyQuota): MuseReading {
         stale: false,
         authStatus: "usable",
         refreshedAt: new Date(emptyQuota.refreshedAt).toISOString(),
+        ...(emptyQuota.planWithoutWindows
+          ? { reason: PLAN_WITHOUT_QUOTA_WINDOWS }
+          : {}),
         ...(emptyQuota.untrustedWindowIds &&
         emptyQuota.untrustedWindowIds.length > 0
           ? { untrustedWindowIds: [...emptyQuota.untrustedWindowIds] }
@@ -748,6 +759,9 @@ function freshReport(
       stale: false,
       authStatus: "usable",
       refreshedAt: new Date(reading.refreshedAt).toISOString(),
+      ...(payload.planWithoutWindows
+        ? { reason: PLAN_WITHOUT_QUOTA_WINDOWS }
+        : {}),
       ...(payload.untrustedWindowIds.length > 0
         ? { untrustedWindowIds: payload.untrustedWindowIds }
         : {}),
@@ -780,6 +794,9 @@ function reusedReport(
       authStatus: "usable",
       ...(snapshot.state.refreshedAt
         ? { refreshedAt: snapshot.state.refreshedAt }
+        : {}),
+      ...(snapshot.state.reason === PLAN_WITHOUT_QUOTA_WINDOWS
+        ? { reason: PLAN_WITHOUT_QUOTA_WINDOWS }
         : {}),
       ...(snapshot.state.untrustedWindowIds
         ? { untrustedWindowIds: snapshot.state.untrustedWindowIds }
@@ -1032,7 +1049,8 @@ function rejectHttpFailure(response: Response, receivedAt: number): never {
  * `untrustedWindowIds` instead of guessed at, and a reset the vendor reports as
  * already passed publishes no live window and is named there so the remaining
  * window cannot stand in as a definitive bound. An inactive subscription
- * reports no window at all.
+ * reports no window at all. An active subscription with no usage entry at all
+ * is flagged `planWithoutWindows` so the report names it.
  */
 export function normalizeMusePayload(
   payload: unknown,
@@ -1059,7 +1077,7 @@ export function normalizeMusePayload(
     // Omitted or null means the vendor supplied no windows. A present
     // non-object is untrusted because it cannot be read as usage.
     if (root.subs_usage != null) result.untrustedWindowIds.push("subs_usage");
-    return result;
+    return markPlanWithoutWindows(root, result);
   }
 
   if (Object.hasOwn(usage, "window")) {
@@ -1103,6 +1121,26 @@ export function normalizeMusePayload(
       now,
     );
   }
+  return markPlanWithoutWindows(root, result);
+}
+
+/**
+ * Names the observed shape instead of leaving a silent empty reading: an
+ * active subscription whose body carried neither usage entry is a plan
+ * without window data (live Muse Code Power Usage mint bodies omit
+ * `subs_usage` entirely). Any entry that was present but unusable is already
+ * named in `untrustedWindowIds` and is not this case.
+ */
+function markPlanWithoutWindows(
+  root: Record<string, unknown>,
+  result: NormalizedMusePayload,
+): NormalizedMusePayload {
+  if (
+    root.is_subs_active === true &&
+    result.windows.length === 0 &&
+    result.untrustedWindowIds.length === 0
+  )
+    result.planWithoutWindows = true;
   return result;
 }
 
