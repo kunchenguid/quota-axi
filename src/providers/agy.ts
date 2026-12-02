@@ -749,7 +749,8 @@ function normalizeQuotaSummaryBucket(
     label,
     kind: windowKind.kind,
     resetsAt:
-      parseEpochOrIso(bucket.resetTime) ?? parseEpochOrIso(bucket.reset_time),
+      parseAgyResetTime(bucket.resetTime) ??
+      parseAgyResetTime(bucket.reset_time),
     resetText: stringValue(bucket.description),
   };
   if (windowKind.windowSeconds !== undefined) {
@@ -791,8 +792,8 @@ function normalizeModelConfigWindow(raw: unknown): QuotaWindow | undefined {
     label,
     kind: "model",
     resetsAt:
-      parseEpochOrIso(quotaInfo.resetTime) ??
-      parseEpochOrIso(quotaInfo.reset_time),
+      parseAgyResetTime(quotaInfo.resetTime) ??
+      parseAgyResetTime(quotaInfo.reset_time),
   };
   if (remaining !== undefined) {
     const percentUsed = clampPercent((1 - clampFraction(remaining)) * 100);
@@ -802,6 +803,18 @@ function normalizeModelConfigWindow(raw: unknown): QuotaWindow | undefined {
   return result.percentUsed === undefined && !result.resetsAt
     ? undefined
     : result;
+}
+
+function parseAgyResetTime(value: unknown): string | undefined {
+  const parsed = parseEpochOrIso(value);
+  if (!parsed) return undefined;
+  const ms = Date.parse(parsed);
+  // Antigravity serializes an unset protobuf Timestamp for an unused bucket as
+  // the Unix epoch (1970-01-01T00:00:00Z / 0). Omit epoch-or-earlier sentinels
+  // so unused buckets stay not-yet-started rather than poisoning pace or
+  // marking the entire provider stale.
+  if (Number.isFinite(ms) && ms <= 0) return undefined;
+  return parsed;
 }
 
 function quotaSummaryPayload(
