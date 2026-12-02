@@ -1600,7 +1600,7 @@ describe("per-scope selection signal", () => {
       (item) => item.scope === "gemini",
     );
     expect(gemini?.selection?.status).toBe("known");
-    expect(typeof gemini?.selection?.[SELECTION_SCALAR_KEY]).toBe("number");
+    expect(gemini?.selection?.[SELECTION_SCALAR_KEY]).toBeCloseTo(1.5167, 4);
     const claudeGpt = result.quotaSemantics?.effectiveAvailability.find(
       (item) => item.scope === "claude_gpt",
     );
@@ -1634,8 +1634,9 @@ describe("per-scope selection signal", () => {
         (item) => item.scope === "gemini",
       );
     expect(legacyGemini?.selection?.status).toBe("known");
-    expect(typeof legacyGemini?.selection?.[SELECTION_SCALAR_KEY]).toBe(
-      "number",
+    expect(legacyGemini?.selection?.[SELECTION_SCALAR_KEY]).toBeCloseTo(
+      1.9356,
+      4,
     );
 
     // Nonzero usage without a reset still fails closed for its own scope.
