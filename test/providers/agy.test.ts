@@ -297,10 +297,7 @@ describe("Antigravity quota parsing", () => {
     expect(gemini?.status).toBe("known");
     expect(gemini?.effectivePercentRemaining).toBe(98);
     expect(gemini?.selection?.status).toBe("known");
-    expect(gemini?.selection?.[SELECTION_SCALAR_KEY]).toBeCloseTo(
-      -66.5375,
-      4,
-    );
+    expect(gemini?.selection?.[SELECTION_SCALAR_KEY]).toBeCloseTo(-66.5375, 4);
     const claudeGpt = interpreted.quotaSemantics?.effectiveAvailability.find(
       (item) => item.scope === "claude_gpt",
     );
