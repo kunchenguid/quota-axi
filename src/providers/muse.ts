@@ -1046,7 +1046,7 @@ function rejectHttpFailure(response: Response, receivedAt: number): never {
 /**
  * The subscription's `window` (the rolling window, 300 minutes on the plans
  * observed) and `weekly` usage. Absent entries stay absent, including an
- * omitted or null `subs_usage` on an otherwise valid body. An entry that is
+ * omitted, null, or empty `subs_usage` on an otherwise valid body. An entry that is
  * present but carries no usable `used_percent` is named in
  * `untrustedWindowIds` instead of guessed at, and a reset the vendor reports as
  * already passed publishes no live window and is named there so the remaining
