@@ -1,0 +1,29 @@
+{
+  "api_key": "SENTINEL-MUSE-ISSUED-KEY-must-never-appear",
+  "base_url": "SENTINEL-MUSE-BASE-URL",
+  "has_payment_method": false,
+  "require_payment": false,
+  "is_subs_active": true,
+  "can_subscribe": false,
+  "show_subs_upsell": false,
+  "user_full_name": "SENTINEL Muse Display Name",
+  "user_email": "sentinel-muse-user@example.invalid",
+  "user_avatar_url": null,
+  "payment_method": null,
+  "action_url": null,
+  "subs_tier_id": "SENTINEL-TIER-ID02",
+  "subs_tier_name": "Muse Code Power Usage",
+  "is_subs_upgrade_available": true,
+  "subs_usage": {
+    "window": {
+      "used_percent": 0,
+      "window_duration_mins": 300,
+      "resets_at": 1796117172
+    },
+    "weekly": {
+      "used_percent": 0,
+      "resets_at": 1796601600
+    },
+    "tier": "SENTINEL-TIER-ID02"
+  }
+}

@@ -336,10 +336,26 @@ function providerStateRows(
     ...providerColumns(provider),
     scope: "all",
     kind: "no_quota",
-    detail: `${provider.state.error ?? "no measurable scope"}${suffix}`,
+    detail: `${noQuotaDetail(provider)}${suffix}`,
     remedy: provider.state.remedyCommand ?? NONE,
   });
   return rows;
+}
+
+/**
+ * Why no scope is measurable. A plan whose usage the vendor has not reported
+ * yet names that reason and the plan, so it cannot read as a failed read or a
+ * silent empty one.
+ */
+function noQuotaDetail(provider: ProviderQuota): string {
+  const base = provider.state.error ?? "no measurable scope";
+  const reason = provider.state.reason;
+  if (!reason) return base;
+  const plan =
+    reason === "usage_not_yet_reported" && provider.plan
+      ? `${DETAIL_SEPARATOR}plan ${provider.plan}`
+      : "";
+  return `${base}${DETAIL_SEPARATOR}reason ${reason}${plan}`;
 }
 
 /**

@@ -20,7 +20,7 @@ export function markAgyStaleIfExpiredReset(
   const hasExpired = provider.windows.some((w) => {
     if (!w.resetsAt) return false;
     const ms = Date.parse(w.resetsAt);
-    return Number.isFinite(ms) && ms <= nowMs;
+    return Number.isFinite(ms) && ms > 0 && ms <= nowMs;
   });
   if (
     hasExpired &&
@@ -198,6 +198,7 @@ function semanticsFor(
         provider.windows,
         provider.state.untrustedWindowIds ?? [],
         generatedAt,
+        provider.state.reason === "usage_not_yet_reported",
       );
     case "higgsfield":
       return higgsfieldSemantics(provider.windows, generatedAt);
@@ -218,7 +219,20 @@ function museSemantics(
   windows: QuotaWindow[],
   untrustedWindowIds: string[],
   generatedAt: string,
+  usageNotYetReported = false,
 ): QuotaSemantics {
+  if (
+    usageNotYetReported &&
+    windows.length === 0 &&
+    untrustedWindowIds.length === 0
+  ) {
+    return {
+      status: "unknown",
+      description:
+        "Muse's key endpoint answered successfully for the active plan named in `plan`, but has not reported its `subs_usage` windows yet (no `window` or `weekly` entry). Muse reports the five-hour and weekly windows only after the account's first use in a new window, so effective remaining is unknown until then and is not filled in as 0% used. This is not a plan without windows. This is the vendor's answer, not a failed read.",
+      effectiveAvailability: [],
+    };
+  }
   const bounds = windows.filter(({ id }) => MUSE_ACCOUNT_WINDOW_IDS.has(id));
   // The two windows jointly bound every model. A live weekly (or five-hour)
   // figure alone is not a complete bound: the missing partner may still gate
