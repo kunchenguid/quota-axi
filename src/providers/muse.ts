@@ -78,6 +78,7 @@ const USER_AGENT = `quota-axi/${VERSION}`;
 const FIVE_HOUR_MINUTES = 300;
 const FIVE_HOURS_SECONDS = 18_000;
 const WEEK_SECONDS = 604_800;
+const USAGE_NOT_YET_REPORTED = "usage_not_yet_reported";
 
 /**
  * The only response keys that survive parsing. The key endpoint's body also
@@ -131,6 +132,14 @@ export type NormalizedMusePayload = {
   plan?: string;
   windows: QuotaWindow[];
   untrustedWindowIds: string[];
+  /**
+   * An active subscription whose body carried no `subs_usage.window` or
+   * `subs_usage.weekly` entry at all (omitted, null, or an empty object): a
+   * successful read made before the account's first use in a new window, when
+   * Muse does not report the windows yet. Not a failed read, and not a plan
+   * without windows.
+   */
+  usageNotYetReported?: true;
 };
 
 type MuseDependencies = {
@@ -637,6 +646,7 @@ function emptyQuotaMarker(
     ...(payload.untrustedWindowIds.length > 0
       ? { untrustedWindowIds: payload.untrustedWindowIds }
       : {}),
+    ...(payload.usageNotYetReported ? { usageNotYetReported: true } : {}),
   };
 }
 
@@ -654,6 +664,9 @@ function replayedEmptyQuota(emptyQuota: MuseEmptyQuota): MuseReading {
         stale: false,
         authStatus: "usable",
         refreshedAt: new Date(emptyQuota.refreshedAt).toISOString(),
+        ...(emptyQuota.usageNotYetReported
+          ? { reason: USAGE_NOT_YET_REPORTED }
+          : {}),
         ...(emptyQuota.untrustedWindowIds &&
         emptyQuota.untrustedWindowIds.length > 0
           ? { untrustedWindowIds: [...emptyQuota.untrustedWindowIds] }
@@ -748,6 +761,9 @@ function freshReport(
       stale: false,
       authStatus: "usable",
       refreshedAt: new Date(reading.refreshedAt).toISOString(),
+      ...(payload.usageNotYetReported
+        ? { reason: USAGE_NOT_YET_REPORTED }
+        : {}),
       ...(payload.untrustedWindowIds.length > 0
         ? { untrustedWindowIds: payload.untrustedWindowIds }
         : {}),
@@ -780,6 +796,9 @@ function reusedReport(
       authStatus: "usable",
       ...(snapshot.state.refreshedAt
         ? { refreshedAt: snapshot.state.refreshedAt }
+        : {}),
+      ...(snapshot.state.reason === USAGE_NOT_YET_REPORTED
+        ? { reason: USAGE_NOT_YET_REPORTED }
         : {}),
       ...(snapshot.state.untrustedWindowIds
         ? { untrustedWindowIds: snapshot.state.untrustedWindowIds }
@@ -1027,12 +1046,14 @@ function rejectHttpFailure(response: Response, receivedAt: number): never {
 /**
  * The subscription's `window` (the rolling window, 300 minutes on the plans
  * observed) and `weekly` usage. Absent entries stay absent, including an
- * omitted or null `subs_usage` on an otherwise valid body. An entry that is
+ * omitted, null, or empty `subs_usage` on an otherwise valid body. An entry that is
  * present but carries no usable `used_percent` is named in
  * `untrustedWindowIds` instead of guessed at, and a reset the vendor reports as
  * already passed publishes no live window and is named there so the remaining
  * window cannot stand in as a definitive bound. An inactive subscription
- * reports no window at all.
+ * reports no window at all. An active subscription with no usage entry at all
+ * is flagged `usageNotYetReported` so the report names it: Muse reports the
+ * windows only once the account has used the current window.
  */
 export function normalizeMusePayload(
   payload: unknown,
@@ -1059,7 +1080,7 @@ export function normalizeMusePayload(
     // Omitted or null means the vendor supplied no windows. A present
     // non-object is untrusted because it cannot be read as usage.
     if (root.subs_usage != null) result.untrustedWindowIds.push("subs_usage");
-    return result;
+    return markUsageNotYetReported(root, result);
   }
 
   if (Object.hasOwn(usage, "window")) {
@@ -1103,6 +1124,28 @@ export function normalizeMusePayload(
       now,
     );
   }
+  return markUsageNotYetReported(root, result);
+}
+
+/**
+ * Names the observed shape instead of leaving a silent empty reading: an
+ * active subscription whose body carried neither usage entry has not had its
+ * usage reported yet. Live Muse Code Power Usage mint bodies omit `subs_usage`
+ * until the account's first model turn in a new window, then carry both the
+ * 300-minute `window` and the `weekly` entry; the Muse CLI's own `muse usage`
+ * names the earlier state `server_sent_no_usage`. Any entry that was present
+ * but unusable is already named in `untrustedWindowIds` and is not this case.
+ */
+function markUsageNotYetReported(
+  root: Record<string, unknown>,
+  result: NormalizedMusePayload,
+): NormalizedMusePayload {
+  if (
+    root.is_subs_active === true &&
+    result.windows.length === 0 &&
+    result.untrustedWindowIds.length === 0
+  )
+    result.usageNotYetReported = true;
   return result;
 }
 
