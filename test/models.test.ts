@@ -20,7 +20,7 @@ describe("model catalog", () => {
     expect(() => validateModelCatalog(MODEL_CATALOG)).not.toThrow();
     expect(
       new Set(MODEL_CATALOG.entries.map((entry) => entry.provider)),
-    ).toEqual(new Set(["claude", "codex", "grok", "kimi", "minimax", "mimo"]));
+    ).toEqual(new Set(["claude", "grok", "kimi", "minimax", "mimo"]));
     expect(
       new Set(MODEL_CATALOG.entries.map((entry) => entry.intelligence)),
     ).toEqual(new Set(["high", "medium", "low"]));
@@ -52,7 +52,7 @@ describe("model quota join", () => {
 
     expect(
       response.models.map((model) => `${model.provider}/${model.id}`),
-    ).toEqual(["claude/account-only", "claude/scoped", "codex/codex-model"]);
+    ).toEqual(["claude/account-only", "claude/scoped", "grok/grok-model"]);
     expect(response.models[0]).toMatchObject({
       quotaScopes: ["all_models"],
       effective: { scope: "all_models", effectivePercentRemaining: 70 },
@@ -158,8 +158,8 @@ function quotaResponse(): QuotaAxiResponse {
         state: { status: "fresh", stale: false, sourcesTried: ["oauth"] },
       },
       {
-        provider: "codex",
-        label: "Codex",
+        provider: "grok",
+        label: "Grok",
         source: "cache",
         windows: [],
         quotaSemantics: {
@@ -192,9 +192,9 @@ function testCatalog(): ModelCatalog {
         intelligence: "medium",
       },
       {
-        provider: "codex",
-        id: "codex-model",
-        label: "Codex model",
+        provider: "grok",
+        id: "grok-model",
+        label: "Grok model",
         intelligence: "low",
       },
     ],

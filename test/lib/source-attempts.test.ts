@@ -9,8 +9,16 @@ import {
   AGY_NOT_RUNNING,
   agyAdapter,
 } from "../../src/providers/agy.js";
-import { copilotAdapter } from "../../src/providers/copilot.js";
-import type { ProviderQuota, SourceAttempt } from "../../src/types.js";
+import { DEVIN_FILE_SOURCE, devinAdapter } from "../../src/providers/devin.js";
+import {
+  KIMI_CODE_ENVIRONMENT_UNCONFIRMED,
+  kimiAdapter,
+} from "../../src/providers/kimi.js";
+import type {
+  ProviderAdapter,
+  ProviderQuota,
+  SourceAttempt,
+} from "../../src/types.js";
 
 describe("degraded source classification", () => {
   it("treats a tried-and-failed source as degraded", () => {
@@ -37,7 +45,7 @@ describe("degraded source classification", () => {
   it("does not treat an absent source as degraded", () => {
     expect(
       isDegradedSourceAttempt({
-        source: "pi:openai-codex",
+        source: "pi:xai",
         status: "skipped",
         error: "credentials_missing",
       }),
@@ -66,12 +74,12 @@ describe("degraded source classification", () => {
           credentialPresent: true,
         },
         { source: "oauth", status: "failed", error: "b" },
-        { source: "pi:openai-codex", status: "failed", error: "c" },
+        { source: "pi:kimi-coding", status: "failed", error: "c" },
         { source: "cli-rpc", status: "success" },
       ]),
     ).toEqual([
       { source: "oauth", error: "a" },
-      { source: "pi:openai-codex", error: "c" },
+      { source: "pi:kimi-coding", error: "c" },
     ]);
   });
 
@@ -191,7 +199,7 @@ describe("provider presence classification", () => {
         credentialPresent: true,
       },
       {
-        source: "apps-json",
+        source: DEVIN_FILE_SOURCE,
         status: "skipped",
         error: "credentials_read_error",
         degraded: true,
@@ -213,25 +221,35 @@ describe("provider presence classification", () => {
   });
 
   it("keeps a skip the adapter declares uncertain in view", () => {
-    for (const error of [
-      "selected_account_unconfirmed",
-      "secure_store_unsupported",
-    ]) {
-      const unconfirmed = reading("auth_required", [
+    // Two shipped adapters declare a skip of their own that establishes
+    // nothing either way: Kimi's Code environment that names no confirmable
+    // slot, and Devin's unsupported server.
+    for (const [declarations, uncertain] of [
+      [
+        kimiAdapter,
         {
-          source: "apps-json",
+          source: "kimi-code-cli",
           status: "skipped",
-          error: "credentials_missing",
-        },
-        {
-          source: "copilot-cli:keychain",
-          status: "skipped",
-          error,
+          error: KIMI_CODE_ENVIRONMENT_UNCONFIRMED,
           degraded: false,
         },
-      ]);
+      ],
+      [
+        devinAdapter,
+        {
+          source: DEVIN_FILE_SOURCE,
+          status: "skipped",
+          error: "unsupported_server",
+          degraded: false,
+        },
+      ],
+    ] satisfies [
+      Pick<ProviderAdapter, "incidentalSources" | "isUncertainSkip">,
+      SourceAttempt,
+    ][]) {
+      const unconfirmed = reading("auth_required", [absent, uncertain]);
 
-      expect(providerPresence(unconfirmed, copilotAdapter)).toBe("attention");
+      expect(providerPresence(unconfirmed, declarations)).toBe("attention");
       // Only the adapter that owns the word can say it is uncertain.
       expect(providerPresence(unconfirmed)).toBe("absent");
     }
@@ -280,34 +298,36 @@ describe("provider presence classification", () => {
   });
 
   it("ignores a sibling tool's login, but not a request through it that failed transiently", () => {
-    const declarations = copilotAdapter;
-    const absentApps: SourceAttempt = {
-      source: "apps-json",
+    // No shipped adapter declares an incidental source today, so the
+    // declaration is supplied directly: the rule under test is the generic one.
+    const declarations = { incidentalSources: ["sibling-cli:hosts.yml"] };
+    const absentOwnStore: SourceAttempt = {
+      source: "pi:mimo",
       status: "skipped",
       error: "credentials_missing",
     };
-    const keyringGh: SourceAttempt = {
-      source: "gh:hosts.yml",
+    const keyringSibling: SourceAttempt = {
+      source: "sibling-cli:hosts.yml",
       status: "skipped",
       error: "credentials_keyring_storage",
       credentialPresent: true,
     };
-    const failedGh: SourceAttempt = {
-      source: "gh:hosts.yml",
+    const failedSibling: SourceAttempt = {
+      source: "sibling-cli:hosts.yml",
       status: "failed",
-      error: "GitHub Copilot sign-in required",
+      error: "sibling sign-in required",
     };
 
     expect(
       providerPresence(
-        reading("auth_required", [absentApps, keyringGh]),
+        reading("auth_required", [absentOwnStore, keyringSibling]),
         declarations,
       ),
     ).toBe("absent");
-    // Copilot refused the gh token: a definitive answer, not Copilot use.
+    // The provider refused the sibling's token: a definitive answer, not use.
     expect(
       providerPresence(
-        reading("auth_required", [absentApps, failedGh]),
+        reading("auth_required", [absentOwnStore, failedSibling]),
         declarations,
       ),
     ).toBe("absent");
@@ -315,7 +335,10 @@ describe("provider presence classification", () => {
     for (const status of ["error", "rate_limited"] as const) {
       expect(
         providerPresence(
-          reading(status, [absentApps, { ...failedGh, error: "HTTP 500" }]),
+          reading(status, [
+            absentOwnStore,
+            { ...failedSibling, error: "HTTP 500" },
+          ]),
           declarations,
         ),
       ).toBe("attention");
@@ -325,9 +348,9 @@ describe("provider presence classification", () => {
     expect(
       providerPresence(
         reading("auth_required", [
-          absentApps,
+          absentOwnStore,
           {
-            source: "gh:hosts.yml",
+            source: "sibling-cli:hosts.yml",
             status: "skipped",
             error: "credentials_read_error",
             degraded: true,
@@ -338,7 +361,9 @@ describe("provider presence classification", () => {
     ).toBe("attention");
     // Undeclared, the same login is ordinary evidence of the provider.
     expect(
-      providerPresence(reading("auth_required", [absentApps, keyringGh])),
+      providerPresence(
+        reading("auth_required", [absentOwnStore, keyringSibling]),
+      ),
     ).toBe("attention");
   });
 });

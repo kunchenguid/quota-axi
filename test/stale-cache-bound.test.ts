@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
   chmodSync,
   mkdirSync,
@@ -12,12 +11,11 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
-import { copilotCacheContextId } from "../src/cache.js";
 import { zaiCacheContextId } from "../src/providers/zai-cache-context.js";
 import type { ProviderQuota, QuotaAxiResponse } from "../src/types.js";
 
 const BUILT_CLI_ENTRYPOINT = resolve("dist/bin/quota-axi.js");
-const PROVIDERS = ["grok", "codex", "cursor", "copilot", "zai"] as const;
+const PROVIDERS = ["grok", "cursor", "zai"] as const;
 type Provider = (typeof PROVIDERS)[number];
 const DAY_MS = 24 * 60 * 60 * 1_000;
 
@@ -55,13 +53,7 @@ function fixture(seed?: { timing: WindowTiming; refreshedAt: string }) {
   const cache = join(root, "cache", "quota-axi");
   const pi = join(root, "pi");
   const bin = join(root, "bin");
-  for (const directory of [
-    join(home, ".grok"),
-    join(home, ".codex"),
-    cache,
-    pi,
-    bin,
-  ]) {
+  for (const directory of [join(home, ".grok"), cache, pi, bin]) {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
   }
   // PATH holds node alone, so no installed vendor CLI can answer instead.
@@ -76,12 +68,6 @@ function fixture(seed?: { timing: WindowTiming; refreshedAt: string }) {
       },
     }),
   );
-  writeFileSync(
-    join(home, ".codex", "auth.json"),
-    JSON.stringify({
-      tokens: { access_token: "fixture", account_id: "acct-fixture" },
-    }),
-  );
   // Linux reads accessToken from this auth file; macOS reads the same path as
   // identity-only cli-config.json, so authInfo is required for the CLI source
   // to be present (Keychain-gated) rather than missing. A missing CLI source
@@ -92,10 +78,6 @@ function fixture(seed?: { timing: WindowTiming; refreshedAt: string }) {
       accessToken: "fixture",
       authInfo: { email: "fixture@example.com", userId: "fixture-user" },
     }),
-  );
-  writeFileSync(
-    join(root, "apps.json"),
-    JSON.stringify({ "github.com:app": { oauth_token: "fixture" } }),
   );
   writeFileSync(
     join(pi, "auth.json"),
@@ -137,30 +119,11 @@ function fixture(seed?: { timing: WindowTiming; refreshedAt: string }) {
             label: "credits",
             kind: "credits",
           }),
-          {
-            ...snapshot("codex", "Codex", "oauth", {
-              id: "weekly",
-              label: "week",
-              kind: "weekly",
-              windowSeconds: 604_800,
-            }),
-            credentialContext: createHash("sha256")
-              .update(JSON.stringify(["codex-account-v1", "acct-fixture"]))
-              .digest("hex"),
-          },
           snapshot("cursor", "Cursor", "api", {
             id: "included_usage",
             label: "included_usage",
             kind: "monthly",
           }),
-          {
-            ...snapshot("copilot", "GitHub Copilot", "api", {
-              id: "premium_interactions",
-              label: "premium_interactions",
-              kind: "monthly",
-            }),
-            credentialContext: copilotCacheContextId("github.com"),
-          },
           {
             ...snapshot("zai", "Z.AI", "api", {
               id: "weekly",
@@ -194,11 +157,8 @@ function fixture(seed?: { timing: WindowTiming; refreshedAt: string }) {
           XDG_CACHE_HOME: join(root, "cache"),
           XDG_CONFIG_HOME: join(home, ".config"),
           PI_CODING_AGENT_DIR: pi,
-          CODEX_HOME: join(home, ".codex"),
           CURSOR_STATE_DB: join(root, "absent.vscdb"),
           CURSOR_CLI_CONFIG: join(root, "cursor-auth.json"),
-          GITHUB_COPILOT_APPS_JSON: join(root, "apps.json"),
-          COPILOT_HOME: join(home, ".copilot"),
           GH_CONFIG_DIR: join(home, ".config", "gh"),
           HTTPS_PROXY: closedProxy,
           HTTP_PROXY: closedProxy,

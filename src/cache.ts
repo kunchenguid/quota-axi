@@ -68,15 +68,13 @@ const CREDENTIAL_CONTEXT_ID = /^[a-f0-9]{64}$/;
  * cache slot alone does not say: a Claude profile selects the credential store,
  * a Kimi Code `config.toml` selects the deployment, Command Code's `whoami`
  * identifies the source-plus-account pair, an ElevenLabs API key is itself the
- * account, MiniMax stamps by credential source plus deployment host, a Muse
- * credential is the only local thing naming its subscription, and a Codex slot
- * can be signed in to another ChatGPT account. A snapshot from one such context
- * says nothing about another, so each is stamped on write and checked on stale
- * reuse - strictly for Claude, Kimi, Command Code, MiniMax, ElevenLabs, Devin,
- * and Muse, whose identity a reading always has (and which skip write and clear
- * when that identity is missing). Codex can write an unstamped snapshot, but
- * stale reuse requires a matching stored account id. Z.AI likewise requires an
- * identity, stamped on the reading from the key that actually answered.
+ * account, MiniMax stamps by credential source plus deployment host, and a Muse
+ * credential is the only local thing naming its subscription. A snapshot from
+ * one such context says nothing about another, so each is stamped on write and
+ * checked on stale reuse - strictly for Claude, Kimi, Command Code, MiniMax,
+ * ElevenLabs, Devin, and Muse, whose identity a reading always has (and which
+ * skip write and clear when that identity is missing). Z.AI likewise requires
+ * an identity, stamped on the reading from the key that actually answered.
  *
  * How that stamp is obtained is not the same question for each. A Claude
  * profile is fixed by this process's own environment, so deriving it here reads
@@ -87,11 +85,8 @@ const CREDENTIAL_CONTEXT_ID = /^[a-f0-9]{64}$/;
  * because Pi brokers a credential for the default endpoint while naming no
  * deployment. Kimi therefore reports the identity of whatever actually produced
  * its reading. Command Code likewise publishes the source-plus-account identity
- * `whoami` established, rather than deriving one here. Codex's slot is not local configuration either: a failed probe
- * can only name the accounts the credentials still store, so the stamp is the
- * stored id of the one credential that answered (not the vendor's response id,
- * which can differ while the token is the same) hashed because the cache holds
- * no account identity in the clear. MiniMax publishes the answering credential
+ * `whoami` established, rather than deriving one here. MiniMax publishes the
+ * answering credential
  * source plus the deployment host its resolution implies. ElevenLabs publishes
  * a one-way digest of the key that answered, because that key is the only thing
  * naming the subscription and its single slot would otherwise be shared by
@@ -115,18 +110,10 @@ const CONTEXT_SCOPED_PROVIDERS: Partial<
 };
 
 /**
- * The stored ChatGPT account id the credential that produced this report named.
- * A symbol key so it survives the object copies the quota command makes between
- * the adapter and this writer, while staying off every serialized surface:
- * `JSON.stringify`, `Object.keys` and the TOON encoder all skip symbol keys.
- */
-
-/**
- * The Claude profile context a lane reading was taken under. A symbol key,
- * like the Codex stamp, so it survives the quota command's object copies while
- * staying off every serialized surface. Only discovered profile lanes stamp
- * it; a reading without one belongs to the profile this process selects, as it
- * always has.
+ * The Claude profile context a lane reading was taken under. A symbol key, so
+ * it survives the quota command's object copies while staying off every
+ * serialized surface. Only discovered profile lanes stamp it; a reading
+ * without one belongs to the profile this process selects, as it always has.
  */
 const CLAUDE_READING_CONTEXT = Symbol("claudeReadingContext");
 
@@ -287,9 +274,9 @@ const AUTH_STATUSES = [
 ] as const satisfies readonly ProviderAuthStatus[];
 
 /**
- * The local inputs a provider's reading was traced to. A symbol key, like the
- * Codex stamp, so it survives the quota command's object copies while staying
- * off every serialized surface.
+ * The local inputs a provider's reading was traced to. A symbol key, so it
+ * survives the quota command's object copies while staying off every
+ * serialized surface.
  */
 const READING_INPUTS = Symbol("readingInputs");
 
@@ -451,21 +438,6 @@ function readCachedRecord(
         (accountKey ?? DEFAULT_ACCOUNT_KEY),
   );
 }
-
-/**
- * Codex stale quota, served only when the snapshot's stored ChatGPT account id
- * matches a credential the failed reading tried. A
- * Codex slot is not tied to one account by its name: the keyless slot is shared
- * by a sole discovered lane and the single-account path, and a stable Pi entry
- * key can be signed in to a different account, so the slot alone cannot say
- * whose windows it holds.
- *
- * The stamp is the stored id, not the vendor response id: those can differ
- * while the same token is live, and a later failed probe only has the store.
- * An unstamped snapshot, or a reading whose tried credentials name no account,
- * cannot establish ownership and is withheld from stale fallback.
- */
-
 
 /**
  * Claude stale quota may only be reused when the cache record proves it was
@@ -701,10 +673,7 @@ function reuseStampsFor(
 }
 
 function isCacheExcluded(provider: ProviderQuota): boolean {
-  return (
-    provider.provider === "claude" &&
-    provider.source === "cli"
-  );
+  return provider.provider === "claude" && provider.source === "cli";
 }
 
 function excludeFromFreshReuse(provider: ProviderId): boolean {
@@ -730,12 +699,6 @@ export function retireCachedSlot(
 ): void {
   deleteCachedProvider(provider, accountKey ?? DEFAULT_ACCOUNT_KEY);
 }
-
-/**
- * Retire Codex snapshots stamped with one of the rejected stored account ids.
- * A slot stamped for another account, or not stamped at all, stays.
- */
-
 
 /**
  * Retire the snapshots one credential context wrote, whichever slot holds
@@ -859,12 +822,8 @@ function toCacheProvider(provider: ProviderQuota): CachedProvider | undefined {
       subscription;
   const contextId = CONTEXT_SCOPED_PROVIDERS[provider.provider]?.(provider);
   // Claude, Kimi, Command Code, MiniMax, ElevenLabs, Devin, and Muse require a
-  // published identity; Codex stamps are optional at write time, but an unstamped
-  // snapshot cannot be served as stale.
-  if (
-    CONTEXT_SCOPED_PROVIDERS[provider.provider] &&
-    !contextId
-  )
+  // published identity.
+  if (CONTEXT_SCOPED_PROVIDERS[provider.provider] && !contextId)
     return undefined;
   return {
     snapshot,
@@ -873,9 +832,8 @@ function toCacheProvider(provider: ProviderQuota): CachedProvider | undefined {
 }
 
 function missingRequiredContext(provider: ProviderId): boolean {
-  // Codex stamps are optional; Claude, Kimi, Command Code, MiniMax,
-  // ElevenLabs, Devin, and Muse must not clear when the current reading has
-  // no published context identity.
+  // Claude, Kimi, Command Code, MiniMax, ElevenLabs, Devin, and Muse must not
+  // clear when the current reading has no published context identity.
   const scope = CONTEXT_SCOPED_PROVIDERS[provider];
   return scope !== undefined && !scope({ provider } as ProviderQuota);
 }
@@ -1044,149 +1002,6 @@ function normalizeCachedProvider(
       ? { credentialContextId: credentialContext }
       : {}),
   };
-}
-
-function hasInvalidCodexWindowIdentities(windows: QuotaWindow[]): boolean {
-  const counts = new Map<string, number>();
-  for (const window of windows) {
-    const baseId = codexWindowBaseIdentity(window);
-    if (!baseId) return true;
-    const count = (counts.get(baseId) ?? 0) + 1;
-    counts.set(baseId, count);
-    if (window.id !== (count === 1 ? baseId : `${baseId}_${count}`))
-      return true;
-  }
-  return false;
-}
-
-function codexWindowBaseIdentity(window: QuotaWindow): string | undefined {
-  const id = window.id.replace(/_[2-9]\d*$/, "");
-  if (window.windowSeconds === undefined) {
-    if (
-      matchesWindowIdentity(
-        window,
-        id,
-        "spend_control",
-        "workspace credit cap",
-        "credits",
-      )
-    )
-      return id;
-    if (matchesWindowIdentity(window, id, "five_hour", "session", "session"))
-      return id;
-    if (matchesWindowIdentity(window, id, "weekly", "week", "weekly"))
-      return id;
-    if (
-      matchesWindowIdentity(
-        window,
-        id,
-        "code_review_five_hour",
-        "code review session",
-        "session",
-      ) ||
-      matchesWindowIdentity(
-        window,
-        id,
-        "code_review_weekly",
-        "code review week",
-        "weekly",
-      ) ||
-      matchesModelWindowIdentity(window, id, "5h", "session") ||
-      matchesModelWindowIdentity(window, id, "7d", "week")
-    )
-      return id;
-    return undefined;
-  }
-  if (window.windowSeconds === 18_000) {
-    if (
-      matchesWindowIdentity(window, id, "five_hour", "session", "session") ||
-      matchesWindowIdentity(
-        window,
-        id,
-        "code_review_five_hour",
-        "code review session",
-        "session",
-      ) ||
-      matchesModelWindowIdentity(window, id, "5h", "session")
-    )
-      return id;
-    return undefined;
-  }
-
-  if (window.windowSeconds === 604_800) {
-    if (
-      matchesWindowIdentity(window, id, "weekly", "week", "weekly") ||
-      matchesWindowIdentity(
-        window,
-        id,
-        "code_review_weekly",
-        "code review week",
-        "weekly",
-      ) ||
-      matchesModelWindowIdentity(window, id, "7d", "week")
-    )
-      return id;
-    return undefined;
-  }
-
-  const duration = readableWindowDuration(window.windowSeconds);
-  if (
-    matchesWindowIdentity(
-      window,
-      id,
-      `window:${duration}`,
-      `${duration} window`,
-      "unknown",
-    ) ||
-    matchesWindowIdentity(
-      window,
-      id,
-      `code_review_window:${duration}`,
-      `${duration} window`,
-      "unknown",
-    ) ||
-    matchesModelWindowIdentity(
-      window,
-      id,
-      `window:${duration}`,
-      `${duration} window`,
-    )
-  )
-    return id;
-  return undefined;
-}
-
-function matchesWindowIdentity(
-  window: QuotaWindow,
-  actualId: string,
-  expectedId: string,
-  label: string,
-  kind: QuotaWindow["kind"],
-): boolean {
-  return (
-    actualId === expectedId && window.label === label && window.kind === kind
-  );
-}
-
-function matchesModelWindowIdentity(
-  window: QuotaWindow,
-  id: string,
-  suffix: string,
-  labelSuffix: string,
-): boolean {
-  return (
-    id.startsWith("model:") &&
-    id.endsWith(`:${suffix}`) &&
-    id.length > `model::${suffix}`.length &&
-    window.label.endsWith(` ${labelSuffix}`) &&
-    window.label.length > labelSuffix.length + 1 &&
-    window.kind === "model"
-  );
-}
-
-function readableWindowDuration(windowSeconds: number): string {
-  const hours = windowSeconds / 3600;
-  return `${Number.isInteger(hours) ? hours : Number(hours.toFixed(2))}h`;
 }
 
 function normalizeCachedWindow(raw: unknown): QuotaWindow | undefined {

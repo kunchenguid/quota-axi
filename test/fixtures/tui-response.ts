@@ -94,11 +94,11 @@ export function claudeProvider(): ProviderQuota {
   };
 }
 
-export function codexProvider(): ProviderQuota {
+export function alibabaProvider(): ProviderQuota {
   return {
-    provider: "codex",
-    label: "Codex",
-    source: "oauth",
+    provider: "alibaba",
+    label: "Alibaba Coding Plan",
+    source: "cli",
     plan: "pro",
     windows: [
       {
@@ -119,8 +119,8 @@ export function codexProvider(): ProviderQuota {
         },
       },
       {
-        id: "model:codex_bengalfox:7d",
-        label: "GPT-5.3-Codex-Spark week",
+        id: "model:qwen3-max-coder",
+        label: "Qwen3-Max-Coder week",
         kind: "model",
         percentUsed: 0,
         percentRemaining: 100,
@@ -133,7 +133,7 @@ export function codexProvider(): ProviderQuota {
       status: "fresh",
       stale: false,
       refreshedAt: GENERATED_AT,
-      sourcesTried: ["oauth"],
+      sourcesTried: ["bl-cli"],
     },
     quotaSemantics: {
       status: "known",
@@ -215,7 +215,7 @@ export function grokProvider(): ProviderQuota {
 }
 
 export function signedOutProvider(
-  provider: "cursor" | "copilot" | "kimi",
+  provider: "cursor" | "zai" | "kimi",
   error: string,
 ): ProviderQuota {
   return {
@@ -243,9 +243,9 @@ export function fixtureResponse(): QuotaAxiResponse {
     schemaVersion: 5,
     providers: [
       claudeProvider(),
-      codexProvider(),
+      alibabaProvider(),
       signedOutProvider("cursor", "Cursor sign-in required"),
-      signedOutProvider("copilot", "GitHub Copilot sign-in required"),
+      signedOutProvider("zai", "Z.ai sign-in required"),
       grokProvider(),
       signedOutProvider("kimi", "unsupported_credential_type"),
     ],

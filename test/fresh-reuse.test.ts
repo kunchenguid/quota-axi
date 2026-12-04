@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { quotaCommand } from "../src/commands.js";
 import type { QuotaAxiResponse } from "../src/types.js";
 
-// No installed Codex CLI may answer for the synthetic Codex logins
+// No installed vendor CLI may answer for the synthetic Claude profiles
 vi.mock("../src/lib/process.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/lib/process.js")>();
   return { ...actual, findCommandPath: vi.fn(async () => undefined) };
@@ -53,7 +53,7 @@ const saved = Object.fromEntries(
     "XDG_CACHE_HOME",
     "CLAUDE_CONFIG_DIR",
     "CLAUDE_CODE_OAUTH_TOKEN",
-    "CODEX_HOME",
+    "QUOTA_AXI_CLAUDE_PROFILES",
     "PI_CODING_AGENT_DIR",
     "QUOTA_AXI_SNAPSHOT",
     "QUOTA_AXI_MAX_AGE",
@@ -542,11 +542,11 @@ describe("QUOTA_AXI_SNAPSHOT", () => {
   it("reports a provider the file does not name as unavailable instead of reading it", async () => {
     process.env.QUOTA_AXI_SNAPSHOT = writeSnapshot("2026-09-26T00:00:00Z");
     const output = JSON.parse(
-      await quotaCommand(["--provider", "codex", "--json"], undefined),
+      await quotaCommand(["--provider", "cursor", "--json"], undefined),
     ) as QuotaAxiResponse;
 
     expect(output.providers[0]).toMatchObject({
-      provider: "codex",
+      provider: "cursor",
       windows: [],
       state: { status: "unavailable", error: "not_in_snapshot" },
     });
@@ -673,7 +673,7 @@ describe("QUOTA_AXI_SNAPSHOT", () => {
       file,
       JSON.stringify({
         ...snapshot,
-        providers: [claude, { ...claude, provider: "codex", label: 7 }],
+        providers: [claude, { ...claude, provider: "cursor", label: 7 }],
       }),
     );
     await expect(readJson()).rejects.toMatchObject({
@@ -686,104 +686,86 @@ describe("QUOTA_AXI_SNAPSHOT", () => {
 
 describe("reuse across account lanes", () => {
   let usage: Record<string, number | "fail">;
-  let codexCalls: number;
+  let usageCalls: number;
 
   beforeEach(() => {
-    process.env.CODEX_HOME = join(root, "codex-home");
-    process.env.PI_CODING_AGENT_DIR = join(root, "pi-agent");
-    mkdirSync(process.env.PI_CODING_AGENT_DIR, { recursive: true });
-    writeFileSync(
-      join(process.env.PI_CODING_AGENT_DIR, "auth.json"),
-      JSON.stringify({
-        "openai-codex": piEntry("acct-personal"),
-        "openai-codex-work": piEntry("acct-work"),
-      }),
-    );
-    usage = { "acct-personal": 20, "acct-work": 80 };
-    codexCalls = 0;
+    const work = join(root, "profile-work");
+    mkdirSync(work, { recursive: true });
+    writeCredentials(work, "synthetic-work-token");
+    process.env.QUOTA_AXI_CLAUDE_PROFILES = work;
+    usage = { "synthetic-a-token": 20, "synthetic-work-token": 80 };
+    usageCalls = 0;
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
-        codexCalls++;
-        const account = new Headers(init?.headers).get("ChatGPT-Account-Id");
-        const used = account ? usage[account] : undefined;
+      vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+        const url = String(input);
+        const token = new Headers(init?.headers)
+          .get("authorization")!
+          .replace("Bearer ", "");
+        if (url.endsWith("/api/oauth/profile")) {
+          return new Response(JSON.stringify({ account: { uuid: token } }), {
+            status: 200,
+          });
+        }
+        usageCalls++;
+        const used = usage[token];
         if (used === undefined) return new Response("{}", { status: 404 });
         if (used === "fail") return new Response("{}", { status: 503 });
-        return new Response(
-          JSON.stringify({
-            plan_type: "plus",
-            account_id: account,
-            rate_limit: {
-              primary_window: {
-                used_percent: used,
-                limit_window_seconds: 604_800,
-                reset_after_seconds: 86_400,
-              },
-            },
-          }),
-          { status: 200 },
-        );
+        const payload = structuredClone(USAGE);
+        payload.limits[0]!.percent = used;
+        return new Response(JSON.stringify(payload), { status: 200 });
       }),
     );
   });
 
-  function piEntry(accountId: string) {
-    return {
-      type: "oauth",
-      access: `synthetic-${accountId}-token`,
-      refresh: `synthetic-${accountId}-refresh`,
-      expires: Date.parse("2035-01-01T00:00:00Z"),
-      accountId,
-    };
-  }
-
-  async function readCodex(
+  async function readLanes(
     ...flags: string[]
   ): Promise<QuotaAxiResponse["providers"]> {
     const output = await quotaCommand(
-      ["--provider", "codex", "--json", "--no-credential-refresh", ...flags],
+      ["--provider", "claude", "--json", "--no-credential-refresh", ...flags],
       undefined,
     );
     return (JSON.parse(output) as QuotaAxiResponse).providers;
   }
 
   it("serves every lane of a complete reading in declaration order", async () => {
-    await readCodex();
-    expect(codexCalls).toBe(2);
+    const first = await readLanes();
+    expect(usageCalls).toBe(2);
+    const keys = first.map((reading) => reading.accountKey);
     advance(10);
 
-    const reused = await readCodex();
+    const reused = await readLanes();
 
-    expect(codexCalls).toBe(2);
-    expect(reused.map((reading) => reading.accountKey)).toEqual([
-      "openai-codex",
-      "openai-codex-work",
-    ]);
+    expect(usageCalls).toBe(2);
+    expect(reused.map((reading) => reading.accountKey)).toEqual(keys);
     expect(reused).toMatchObject([
-      { windows: [{ percentRemaining: 80 }], state: { reused: true } },
-      { windows: [{ percentRemaining: 20 }], state: { reused: true } },
+      { state: { reused: true } },
+      { state: { reused: true } },
     ]);
+    expect(
+      reused.map((reading) => reading.windows[0]?.percentRemaining),
+    ).toEqual([80, 20]);
   });
 
   it("never serves part of a reading when one lane failed", async () => {
-    usage["acct-work"] = "fail";
-    await readCodex();
-    usage["acct-work"] = 85;
-    codexCalls = 0;
+    usage["synthetic-work-token"] = "fail";
+    await readLanes();
+    usage["synthetic-work-token"] = 85;
+    usageCalls = 0;
     advance(10);
 
-    const read = await readCodex();
+    const read = await readLanes();
 
-    expect(codexCalls).toBe(2);
+    expect(usageCalls).toBe(2);
     expect(read.map((reading) => reading.state.reused)).toEqual([
       undefined,
       undefined,
     ]);
-    expect(read[1]).toMatchObject({ windows: [{ percentRemaining: 15 }] });
+    expect(read[1]?.windows[0]).toMatchObject({ percentRemaining: 15 });
   });
 
   it("never serves a cached reading that carries no reuse record", async () => {
-    await readCodex();
+    await readLanes();
     const cache = JSON.parse(readFileSync(cacheFilePath(), "utf8")) as {
       providers: Record<string, unknown>[];
     };
@@ -791,9 +773,9 @@ describe("reuse across account lanes", () => {
     writeFileSync(cacheFilePath(), JSON.stringify(cache));
     advance(10);
 
-    const read = await readCodex();
+    const read = await readLanes();
 
-    expect(codexCalls).toBe(4);
+    expect(usageCalls).toBe(4);
     expect(read.map((reading) => reading.state.reused)).toEqual([
       undefined,
       undefined,
@@ -801,17 +783,17 @@ describe("reuse across account lanes", () => {
   });
 
   it("keeps a later stale fallback free of reuse-only state", async () => {
-    await readCodex();
-    usage["acct-personal"] = "fail";
+    const first = await readLanes();
+    usage["synthetic-a-token"] = "fail";
     advance(120);
 
-    const [personal] = await readCodex();
+    const [personal] = await readLanes();
 
     expect(personal).toMatchObject({
-      accountKey: "openai-codex",
-      windows: [{ percentRemaining: 80 }],
+      accountKey: first[0]!.accountKey,
       state: { status: "stale", stale: true },
     });
+    expect(personal!.windows[0]).toMatchObject({ percentRemaining: 80 });
     expect(personal!.state).not.toHaveProperty("reused");
   });
 });

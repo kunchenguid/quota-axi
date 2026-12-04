@@ -586,73 +586,6 @@ function claudeSemantics(
   );
 }
 
-function codexSemantics(
-  windows: QuotaWindow[],
-  generatedAt: string,
-): QuotaSemantics {
-  const spendControl = windows.filter(({ id }) => id === "spend_control");
-  // Included allowance and credit-funded usage are separate vendor budgets.
-  // The cap is an account bound only for a reading with no other quota evidence;
-  // its relationship to rate-limit windows is not a simultaneous minimum.
-  const account =
-    spendControl.length === windows.length
-      ? spendControl
-      : windows.filter(isCodexAccountWindow);
-  const codeReview = windows.filter(
-    ({ id }) =>
-      id.startsWith("code_review_five_hour") ||
-      id.startsWith("code_review_weekly") ||
-      id.startsWith("code_review_window:"),
-  );
-  const modelWindows = windows.filter(({ kind }) => kind === "model");
-  const models = new Map<string, QuotaWindow[]>();
-  for (const window of modelWindows) {
-    const scope = codexModelScope(window.id);
-    const scoped = models.get(scope) ?? [];
-    scoped.push(window);
-    models.set(scope, scoped);
-  }
-  const recognized = new Set([
-    ...account,
-    ...spendControl,
-    ...codeReview,
-    ...modelWindows,
-  ]);
-  const unresolved = windows.filter((window) => !recognized.has(window));
-  if (unresolved.length > 0) {
-    return partialSemantics(
-      unresolved,
-      "Codex base account windows are applied as a bound to every model scope, including scopes that have named model windows of their own, and a named model window is an additional, separately metered budget the vendor reports alongside the base limit. A base window at zero while that model's own windows all still report allowance is published as a bound conflict rather than as the model's exhaustion. Unfamiliar windows prevent a definitive effective percentage.",
-    );
-  }
-
-  const effectiveAvailability: EffectiveAvailability[] = [];
-  if (account.length > 0) {
-    effectiveAvailability.push(
-      availability("all_models", account, generatedAt),
-    );
-  }
-  if (codeReview.length > 0) {
-    effectiveAvailability.push(
-      availability("code_review", codeReview, generatedAt),
-    );
-  }
-  for (const [scope, modelWindows] of models) {
-    effectiveAvailability.push(
-      availability(
-        scope,
-        [...account, ...modelWindows],
-        generatedAt,
-        modelWindows,
-      ),
-    );
-  }
-  return knownSemantics(
-    effectiveAvailability,
-    "Codex base account windows are applied as a bound to every model scope, including scopes that have named model windows of their own, so that model's effective remaining percentage is the minimum across the named windows. A named model window is an additional, separately metered budget the vendor reports alongside the base limit, so a base window at zero while that model's own windows all still report allowance is a contradiction between the two readings and is published as a bound conflict rather than as the model's exhaustion. Code-review windows describe a separate workload and are not included in model availability. A workspace credit cap bounds all_models only when it is the sole quota evidence. Alongside rate-limit windows it stays published separately and does not enter effective availability; no combined allowance is inferred.",
-  );
-}
-
 function grokSemantics(
   windows: QuotaWindow[],
   generatedAt: string,
@@ -956,17 +889,6 @@ function availability(
     runway: computeEffectiveRunway(windows, generatedAt),
     selection,
   };
-}
-
-function isCodexAccountWindow(window: QuotaWindow): boolean {
-  return (
-    /^(?:five_hour|weekly)(?:_\d+)?$/.test(window.id) ||
-    window.id.startsWith("window:")
-  );
-}
-
-function codexModelScope(id: string): string {
-  return id.replace(/_\d+$/, "").replace(/:(?:5h|7d|window:[^:]+)$/, "");
 }
 
 function knownSemantics(

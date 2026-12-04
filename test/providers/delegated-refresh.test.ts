@@ -73,8 +73,6 @@ const originalXdgCacheHome = process.env.XDG_CACHE_HOME;
 const originalClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
 const originalPath = process.env.PATH;
 const originalPathExt = process.env.PATHEXT;
-const originalCodexHome = process.env.CODEX_HOME;
-const originalCodexBinary = process.env.QUOTA_AXI_CODEX_BINARY;
 const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
 let tempDir: string;
 
@@ -89,8 +87,6 @@ beforeEach(() => {
   delete process.env.CLAUDE_CONFIG_DIR;
   process.env.PATH = join(tempDir, "empty-bin");
   process.env.PATHEXT = ".CMD;.EXE";
-  process.env.CODEX_HOME = join(tempDir, ".codex");
-  delete process.env.QUOTA_AXI_CODEX_BINARY;
   process.exitCode = undefined;
   withRunningProcesses();
 });
@@ -111,8 +107,6 @@ afterEach(() => {
   restore("CLAUDE_CONFIG_DIR", originalClaudeConfigDir);
   restore("PATH", originalPath);
   restore("PATHEXT", originalPathExt);
-  restore("CODEX_HOME", originalCodexHome);
-  restore("QUOTA_AXI_CODEX_BINARY", originalCodexBinary);
   rmSync(tempDir, { recursive: true, force: true });
   process.exitCode = undefined;
 });
@@ -375,6 +369,26 @@ function writeValidClaudeCredential(): void {
         accessToken: "stored-valid-access-token",
         refreshToken: true,
         expiresAt: Date.parse("2035-01-01T00:00:00.000Z"),
+        subscriptionType: "max",
+      },
+    }),
+  );
+}
+
+/**
+ * The same expired, refreshable store, holding a token-shaped refresh value
+ * instead of a presence marker, so "never read, never sent" can be checked
+ * rather than assumed. quota-axi still inspects presence only.
+ */
+function writeExpiredClaudeCredentialWithRefreshToken(): void {
+  mkdirSync(join(tempDir, ".claude"), { recursive: true });
+  writeFileSync(
+    join(tempDir, ".claude", ".credentials.json"),
+    JSON.stringify({
+      claudeAiOauth: {
+        accessToken: "stale-access-token",
+        refreshToken: "refresh-token-must-not-be-used",
+        expiresAt: Date.parse("2020-01-01T00:00:00.000Z"),
         subscriptionType: "max",
       },
     }),
@@ -993,6 +1007,65 @@ describe.skipIf(process.platform === "win32")(
       });
       expect(result.state.status).not.toBe("fresh");
     });
+
+    it("probes the stored bearer once, then hands its rejection to the vendor CLI", async () => {
+      // The stored token really is expired, so the usage endpoint rejects it.
+      // Stored expiry is advisory, not a verdict: the bearer is probed, and
+      // only that definitive rejection hands over to the vendor CLI, whose
+      // rotation stays entirely the vendor's.
+      writeExpiredClaudeCredentialWithRefreshToken();
+      const cli = stubClaudeCli({ rotateTo: "rotated-access-token" });
+      const { requests } = stubBearerAwareFetch("rotated-access-token");
+
+      const { fetchQuota } = await import("../../src/providers/claude.js");
+      const result = await fetchQuota({
+        allowKeychainPrompt: false,
+        refreshCredentials: true,
+      });
+
+      expect(result).toMatchObject({
+        source: "oauth",
+        state: { status: "fresh", stale: false },
+      });
+      expect(result.windows.length).toBeGreaterThan(0);
+      // The superseded store is named with the endpoint's own verdict.
+      expect(result.attempts).toContainEqual(
+        expect.objectContaining({
+          source: "oauth-file",
+          status: "failed",
+          error: "Claude access token expired",
+        }),
+      );
+      expect(result.attempts).toContainEqual({
+        source: "claude-cli-refresh",
+        status: "success",
+      });
+      expect(cli.invocationCount()).toBe(1);
+
+      // The stored bearer was probed exactly once, before the delegate ran.
+      const bearers = requests.map(
+        (request) =>
+          new Headers(request.init?.headers).get("authorization") ?? "",
+      );
+      expect(bearers[0]).toBe("Bearer stale-access-token");
+      expect(
+        bearers.filter((bearer) => bearer === "Bearer stale-access-token"),
+      ).toHaveLength(1);
+      // The refresh token is never read, and never leaves in a request.
+      expect(JSON.stringify(requests)).not.toContain(
+        "refresh-token-must-not-be-used",
+      );
+
+      // The vendor rewrote its own store, so the next run has a live bearer.
+      const stored = JSON.parse(
+        readFileSync(join(tempDir, ".claude", ".credentials.json"), "utf8"),
+      ) as { claudeAiOauth: { accessToken: string } };
+      expect(stored.claudeAiOauth.accessToken).toBe("rotated-access-token");
+      expect(JSON.stringify(result)).not.toContain("rotated-access-token");
+      expect(JSON.stringify(result)).not.toContain(
+        "refresh-token-must-not-be-used",
+      );
+    });
   },
 );
 
@@ -1106,135 +1179,6 @@ describe.skipIf(process.platform === "win32")(
 
       expect(cli.invocationCount()).toBe(0);
       expect(report).not.toContain("claude-cli-refresh");
-    });
-  },
-);
-
-function jwt(payload: Record<string, unknown>): string {
-  const encode = (value: unknown) =>
-    Buffer.from(JSON.stringify(value)).toString("base64url");
-  return `${encode({ alg: "none" })}.${encode(payload)}.signature`;
-}
-
-function writeCodexAuth(accessToken: string): void {
-  mkdirSync(join(tempDir, ".codex"), { recursive: true });
-  writeFileSync(
-    join(tempDir, ".codex", "auth.json"),
-    JSON.stringify({
-      auth_mode: "chatgpt",
-      last_refresh: "2020-01-01T00:00:00.000Z",
-      tokens: {
-        access_token: accessToken,
-        id_token: accessToken,
-        // Opaque presence marker: only Codex owns this field.
-        refresh_token: true,
-        account_id: "codex-account-fixture",
-      },
-    }),
-  );
-}
-
-/**
- * A stand-in for `codex app-server`: it rotates the store the way the real
- * binary does before answering, then serves the read-only rate-limit RPC.
- */
-function stubCodexAppServer(): void {
-  const authFile = join(tempDir, ".codex", "auth.json");
-  const rotated = jwt({ exp: Math.floor(Date.parse("2035-01-01") / 1000) });
-  const binDir = join(tempDir, "stub-bin");
-  mkdirSync(binDir, { recursive: true });
-  const file = join(binDir, "codex");
-  writeFileSync(
-    file,
-    `#!${process.execPath}
-const { readFileSync, writeFileSync } = require("node:fs");
-const authFile = ${JSON.stringify(authFile)};
-const stored = JSON.parse(readFileSync(authFile, "utf8"));
-stored.tokens.access_token = ${JSON.stringify(rotated)};
-stored.tokens.id_token = ${JSON.stringify(rotated)};
-stored.tokens.refresh_token = true;
-stored.last_refresh = new Date().toISOString();
-writeFileSync(authFile, JSON.stringify(stored));
-let buffer = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  const lines = buffer.split(/\\r?\\n/);
-  buffer = lines.pop() ?? "";
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    const request = JSON.parse(line);
-    let result = {};
-    if (request.method === "account/read") {
-      result = {
-        account: { type: "chatgpt", email: "cli@example.invalid", planType: "plus" },
-        requiresOpenaiAuth: true
-      };
-    }
-    if (request.method === "account/rateLimits/read") {
-      result = {
-        rateLimits: {
-          limitId: "codex",
-          primary: { usedPercent: 12, windowDurationMins: 300 },
-          secondary: { usedPercent: 4, windowDurationMins: 10080 },
-        },
-        rateLimitsByLimitId: {},
-      };
-    }
-    process.stdout.write(JSON.stringify({ id: request.id, result }) + "\\n");
-  }
-});
-`,
-    { mode: 0o755 },
-  );
-  chmodSync(file, 0o755);
-  process.env.PATH = binDir;
-}
-
-describe.skipIf(process.platform === "win32")(
-  "Codex delegated credential refresh",
-  () => {
-    it("reports live quota through the vendor CLI when the stored token is expired", async () => {
-      writeCodexAuth(jwt({ exp: Math.floor(Date.parse("2020-01-01") / 1000) }));
-      stubCodexAppServer();
-      const bearers: string[] = [];
-      // The stored token really is expired, so the usage endpoint rejects it.
-      const fetchMock = vi.fn(async (_input: unknown, init?: RequestInit) => {
-        bearers.push(new Headers(init?.headers).get("authorization") ?? "");
-        return new Response(null, { status: 401 });
-      });
-      vi.stubGlobal("fetch", fetchMock);
-
-      const { fetchQuota } = await import("../../src/providers/codex.js");
-      const result = await fetchQuota({
-        allowKeychainPrompt: false,
-        refreshCredentials: true,
-      });
-
-      expect(result).toMatchObject({
-        source: "cli-rpc",
-        state: { status: "fresh", stale: false },
-      });
-      expect(result.windows.length).toBeGreaterThan(0);
-      // The stored bearer is probed once - stored expiry is advisory, not a
-      // verdict - and only its definitive rejection hands over to the vendor
-      // CLI, whose rotation stays entirely the vendor's.
-      expect(result.attempts).toContainEqual(
-        expect.objectContaining({
-          source: "oauth",
-          status: "failed",
-          error: "Codex sign-in required",
-        }),
-      );
-      // The refresh token is never read, and never leaves as a bearer.
-      expect(JSON.stringify(bearers)).not.toContain("refresh");
-
-      // The vendor rewrote its own store, so the next run has a live bearer.
-      const stored = JSON.parse(
-        readFileSync(join(tempDir, ".codex", "auth.json"), "utf8"),
-      ) as { tokens: Record<string, unknown> };
-      expect(Object.hasOwn(stored.tokens, "refresh_token")).toBe(true);
-      expect(JSON.stringify(result)).not.toContain("rotated-access-token");
     });
   },
 );

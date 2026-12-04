@@ -525,8 +525,8 @@ function rejectHttpFailure(
  *
  * The percentage is the only figure derived here, and only when both counters
  * are present and the limit is positive. An entitlement-only response (no
- * usable limit) returns no window rather than a fabricated percentage, matching
- * the Copilot rule. No cycle is assumed: `resetsAt` comes from the vendor's own
+ * usable limit) returns no window rather than a fabricated percentage. No
+ * cycle is assumed: `resetsAt` comes from the vendor's own
  * reset field and the cycle start only from the period the vendor declares.
  */
 export function normalizeElevenLabsPayload(

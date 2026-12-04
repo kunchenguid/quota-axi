@@ -18,93 +18,82 @@ afterEach(() => {
   root = undefined;
 });
 
-type Fixture = { env: NodeJS.ProcessEnv; calls: string; blCalls: string };
+type Fixture = { env: NodeJS.ProcessEnv; calls: string; agyCalls: string };
 
 /**
- * A synthetic home whose vendor is a fake Codex app-server that counts how
- * often it is asked for rate limits, so the count is the number of vendor
- * usage calls. It answers after `delayMs`, like a real vendor round trip, and
- * with `failing` it answers with an error, a reading nothing can reuse. A fake
- * Alibaba `bl` on `PATH` counts its usage calls the same way. With `answerAt`,
- * both answer at that epoch millisecond instead, so their readings land at
- * once.
+ * A synthetic home whose vendors are fake CLIs that count how often they are
+ * asked for usage, so the count is the number of vendor usage calls: Alibaba's
+ * `bl` and Antigravity's `agy`. They answer after `delayMs`, like a real vendor
+ * round trip, and with `failing` they answer with something no reading can
+ * use. With `answerAt`, both answer at that epoch millisecond instead, so their
+ * readings land at once.
  */
 function fixture(delayMs = 0, failing = false, answerAt?: number): Fixture {
   root = mkdtempSync(join(tmpdir(), "quota-axi-fresh-reuse-cli-"));
   const home = join(root, "home");
   mkdirSync(home, { mode: 0o700 });
-  const calls = join(root, "usage-calls");
-  writeFileSync(calls, "");
-  const codex = join(root, "codex-fixture");
-  const resetsAt = Math.floor(Date.now() / 1000) + 2 * 86_400;
-  writeFileSync(
-    codex,
-    `#!${process.execPath}
-const { appendFileSync } = require("node:fs");
-let buffer = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  const lines = buffer.split(/\\r?\\n/);
-  buffer = lines.pop() ?? "";
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    const request = JSON.parse(line);
-    let result = {};
-    let delay = 0;
-    if (request.method === "account/read") {
-      result = {
-        account: { type: "chatgpt", email: "cli@example.invalid", planType: "plus" },
-        requiresOpenaiAuth: true
-      };
-    }
-    if (request.method === "account/rateLimits/read") {
-      appendFileSync(${JSON.stringify(calls)}, Date.now() + "\\n");
-      delay = ${answerAt === undefined ? delayMs : `Math.max(0, ${answerAt} - Date.now())`};
-      result = {
-        rateLimits: {
-          limitId: "codex",
-          limitName: null,
-          primary: { usedPercent: 30, windowDurationMins: 10080, resetsAt: ${resetsAt} },
-          secondary: null
-        },
-        rateLimitsByLimitId: {}
-      };
-    }
-    const failed = ${failing} && request.method === "account/rateLimits/read";
-    const response = failed
-      ? { id: request.id, error: { code: -32000, message: "unavailable" } }
-      : { id: request.id, result };
-    setTimeout(() => {
-      process.stdout.write(JSON.stringify(response) + "\\n");
-    }, delay);
-  }
-});
-`,
-    { mode: 0o700 },
-  );
   const bin = join(root, "bin");
   mkdirSync(bin);
-  const blCalls = join(root, "bl-calls");
-  writeFileSync(blCalls, "");
+  const calls = join(root, "usage-calls");
+  writeFileSync(calls, "");
+  const agyCalls = join(root, "agy-usage-calls");
+  writeFileSync(agyCalls, "");
+  const delay =
+    answerAt === undefined
+      ? `${delayMs}`
+      : `Math.max(0, ${answerAt} - Date.now())`;
+  const resetsAt = new Date(Date.now() + 2 * 86_400 * 1_000).toISOString();
   writeFileSync(
     join(bin, "bl"),
     `#!${process.execPath}
-require("node:fs").appendFileSync(${JSON.stringify(blCalls)}, "x");
+const { appendFileSync } = require("node:fs");
+appendFileSync(${JSON.stringify(calls)}, Date.now() + "\\n");
 setTimeout(() => {
-  process.stdout.write(JSON.stringify({ planName: "Pro", per1WeekPercentage: 20 }));
-}, ${answerAt === undefined ? delayMs : `Math.max(0, ${answerAt} - Date.now())`});
+  process.stdout.write(${
+    failing
+      ? '"not a usage payload"'
+      : 'JSON.stringify({ planName: "Pro", per1WeekPercentage: 20 })'
+  });
+}, ${delay});
+`,
+    { mode: 0o700 },
+  );
+  writeFileSync(
+    join(bin, "agy"),
+    `#!${process.execPath}
+const { appendFileSync } = require("node:fs");
+appendFileSync(${JSON.stringify(agyCalls)}, Date.now() + "\\n");
+setTimeout(() => {
+  process.stdout.write(${
+    failing
+      ? '"not a quota summary"'
+      : `JSON.stringify({
+    command: {
+      name: "/quota",
+      data: {
+        groups: [
+          {
+            displayName: "Gemini",
+            buckets: [
+              { bucketId: "weekly", remainingFraction: 0.8, resetTime: ${JSON.stringify(resetsAt)} }
+            ]
+          }
+        ]
+      }
+    }
+  })`
+  });
+}, ${delay});
 `,
     { mode: 0o700 },
   );
   return {
     calls,
-    blCalls,
+    agyCalls,
     env: {
       HOME: home,
       XDG_CACHE_HOME: join(root, "cache"),
       XDG_CONFIG_HOME: join(root, "config"),
-      QUOTA_AXI_CODEX_BINARY: codex,
       PATH: `${bin}:${process.env.PATH ?? ""}`,
     },
   };
@@ -116,7 +105,7 @@ const argsFor = (provider: string) => [
   provider,
   "--json",
 ];
-const ARGS = argsFor("codex");
+const ARGS = argsFor("alibaba");
 
 type Reading = { state: { status: string; reused?: true } };
 
@@ -252,16 +241,16 @@ describe("fresh reuse through the built CLI", () => {
 
   it("keeps both providers' readings when their leaders write at once", async () => {
     for (let round = 0; round < 5; round++) {
-      const { env, calls, blCalls } = fixture(0, false, Date.now() + 1_500);
+      const { env, calls, agyCalls } = fixture(0, false, Date.now() + 1_500);
       const readings = await Promise.all(
-        ["codex", "alibaba"].flatMap((provider) =>
+        ["alibaba", "agy"].flatMap((provider) =>
           Array.from({ length: 4 }, () =>
             run(argsFor(provider), { ...env, QUOTA_AXI_MAX_AGE: "90" }),
           ),
         ),
       );
       expect(callStarts(calls)).toHaveLength(1);
-      expect(readFileSync(blCalls, "utf8")).toHaveLength(1);
+      expect(callStarts(agyCalls)).toHaveLength(1);
       expect(readings.filter((reading) => !reading.state.reused)).toHaveLength(
         2,
       );

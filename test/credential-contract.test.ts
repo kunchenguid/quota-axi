@@ -26,7 +26,7 @@ import type {
  */
 
 type PiProviderCase = {
-  provider: "codex" | "kimi" | "grok" | "opencode-go" | "mimo";
+  provider: "kimi" | "grok" | "opencode-go" | "mimo";
   /** Property name Pi stores this provider's credential under. */
   piKey: string;
   /** Attempt source name the adapter reports for its Pi store. */
@@ -39,20 +39,6 @@ type PiProviderCase = {
 };
 
 const CASES: PiProviderCase[] = [
-  {
-    provider: "codex",
-    piKey: "openai-codex",
-    piSource: "pi:openai-codex",
-    expiredProbe: {
-      token: "pi-codex-probe-token",
-      entry: {
-        type: "oauth",
-        access: "pi-codex-probe-token",
-        refresh: "must-not-be-read",
-        accountId: "acct-contract-fixture",
-      },
-    },
-  },
   {
     provider: "kimi",
     piKey: "kimi-coding",
@@ -101,8 +87,6 @@ const BROKEN_ENTRIES: Array<[label: string, entry: unknown]> = [
 ];
 
 const ENV_KEYS = [
-  "CODEX_HOME",
-  "QUOTA_AXI_CODEX_BINARY",
   "PI_CODING_AGENT_DIR",
   "KIMI_CODE_HOME",
   "GROK_HOME",
@@ -111,8 +95,6 @@ const ENV_KEYS = [
   "GROK_AUTH_PATH",
   "XDG_CACHE_HOME",
   "XDG_DATA_HOME",
-  "GITHUB_COPILOT_APPS_JSON",
-  "GH_CONFIG_DIR",
   "ELEVENLABS_API_KEY",
   "META_API_KEY",
   "XDG_CONFIG_HOME",
@@ -124,7 +106,6 @@ const ENV_KEYS = [
   "WINDSURF_API_KEY",
   "WINDSURF_API_SERVER_URL",
   "QUOTA_AXI_OPENCODE_GO_PI_AUTH",
-  "COPILOT_HOME",
 ] as const;
 
 const originalEnv = Object.fromEntries(
@@ -138,23 +119,14 @@ beforeEach(() => {
   tempDir = mkdtempSync(join(tmpdir(), "quota-axi-credential-contract-"));
   // Every store points into the sandbox, so the machine's real credentials
   // never decide a result here.
-  process.env.CODEX_HOME = join(tempDir, "codex");
   process.env.PI_CODING_AGENT_DIR = join(tempDir, "pi-agent");
   process.env.KIMI_CODE_HOME = join(tempDir, "kimi-code");
   process.env.GROK_HOME = join(tempDir, "grok");
   process.env.XDG_CACHE_HOME = join(tempDir, "cache");
   process.env.XDG_DATA_HOME = join(tempDir, "data");
-  process.env.QUOTA_AXI_CODEX_BINARY = join(tempDir, "no-such-codex");
-  process.env.GITHUB_COPILOT_APPS_JSON = join(
-    tempDir,
-    "github-copilot",
-    "apps.json",
-  );
-  process.env.GH_CONFIG_DIR = join(tempDir, "gh");
   // OpenCode Go reads its Pi store only behind this opt-in; the contract here
   // exercises that real file-to-adapter path.
   process.env.QUOTA_AXI_OPENCODE_GO_PI_AUTH = "1";
-  process.env.COPILOT_HOME = join(tempDir, "copilot");
   delete process.env.GROK_AUTH;
   delete process.env.GROK_AUTH_JSON;
   delete process.env.GROK_AUTH_PATH;
@@ -168,7 +140,6 @@ beforeEach(() => {
   process.env.XDG_CONFIG_HOME = join(tempDir, "config");
   delete process.env.WINDSURF_API_KEY;
   delete process.env.WINDSURF_API_SERVER_URL;
-  mkdirSync(process.env.CODEX_HOME, { recursive: true });
   vi.doMock("../src/lib/process.js", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../src/lib/process.js")>()),
     findCommandPath: vi.fn(async () => undefined),
@@ -178,7 +149,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.doUnmock("../src/lib/process.js");
-  vi.doUnmock("../src/providers/copilot-cli-credential.js");
   vi.resetModules();
   for (const key of ENV_KEYS) {
     const value = originalEnv[key];
@@ -507,192 +477,6 @@ describe("credential source contract", { timeout: 30_000 }, () => {
         },
       ]);
       expect(providerPresence(result)).toBe("attention");
-    });
-  });
-
-  /**
-   * Copilot source ordering and unsupported-storage verdicts are documented
-   * in README Provider notes. Present but unusable stores must remain visible
-   * when a sibling source answers.
-   */
-  describe("copilot", () => {
-    it.each([
-      "credential_not_found",
-      "credential_logon_session_unavailable",
-      "credential_binding_mismatch",
-    ] as const)("keeps Windows %s visible when gh answers", async (reason) => {
-      const dir = join(tempDir, ".copilot");
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        join(dir, "config.json"),
-        JSON.stringify({
-          lastLoggedInUser: {
-            host: "https://github.com",
-            login: "synthetic-user",
-          },
-        }),
-      );
-      vi.doMock(
-        "../src/providers/copilot-cli-credential.js",
-        async (importOriginal) => {
-          const native =
-            await importOriginal<
-              typeof import("../src/providers/copilot-cli-credential.js")
-            >();
-          return {
-            ...native,
-            resolveCopilotCliCredential: (
-              options: Parameters<typeof native.resolveCopilotCliCredential>[0],
-              presenceOnly: boolean,
-            ) =>
-              native.resolveCopilotCliCredential(options, presenceOnly, {
-                platform: "win32",
-                environment: {},
-                homeDirectory: () => tempDir,
-                hasGrant: () => true,
-                readWindows: async () => ({ status: "unavailable", reason }),
-              }),
-          };
-        },
-      );
-      writeGhHosts("github.com:\n  oauth_token: gho_synthetic\n");
-      vi.stubGlobal(
-        "fetch",
-        vi.fn(
-          async () =>
-            new Response(JSON.stringify({ copilot_plan: "individual" })),
-        ),
-      );
-      const result = await readQuota("copilot");
-      expect(result.state.status).toBe("fresh");
-      expect(attemptsFor(result, "copilot-cli:keychain")[0]).toMatchObject({
-        error: reason,
-        credentialPresent: true,
-      });
-      expect(attemptsFor(result, "gh:hosts.yml")[0].status).toBe("success");
-    });
-
-    const copilotSources = [
-      "apps-json",
-      "copilot-cli:keychain",
-      "gh:hosts.yml",
-    ];
-
-    function writeAppsJson(text: string): void {
-      const path = process.env.GITHUB_COPILOT_APPS_JSON!;
-      mkdirSync(join(path, ".."), { recursive: true });
-      writeFileSync(path, text, { mode: 0o600 });
-    }
-
-    function writeGhHosts(text: string): void {
-      const dir = process.env.GH_CONFIG_DIR!;
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "hosts.yml"), text, { mode: 0o600 });
-    }
-
-    it("leaves absent stores unmarked, so nothing reads as degraded", async () => {
-      // A GitHub CLI store with only an enterprise login holds nothing for
-      // the public endpoint.
-      writeGhHosts("ghe.example.test:\n  oauth_token: enterprise-fixture\n");
-      stubRejectingApi();
-
-      const result = await readQuota("copilot");
-
-      for (const source of copilotSources) {
-        const attempts = attemptsFor(result, source);
-        expect(attempts.length).toBeGreaterThan(0);
-        for (const attempt of attempts) {
-          expect(attempt.credentialPresent).toBeUndefined();
-        }
-      }
-    });
-
-    it.each([
-      ["malformed JSON", "{not json"],
-      ["a scalar", '"token"'],
-      ["no token", '{"github.com":{"user":"fixture"}}'],
-    ])(
-      "marks a present but broken apps.json (%s) as a credential that exists",
-      async (_label, text) => {
-        writeAppsJson(text);
-        stubRejectingApi();
-
-        const result = await readQuota("copilot");
-        const attempts = attemptsFor(result, "apps-json");
-
-        expect(attempts.length).toBeGreaterThan(0);
-        for (const attempt of attempts) {
-          expect(attempt.credentialPresent).toBe(true);
-        }
-      },
-    );
-
-    it.each([
-      ["keyring storage", "github.com:\n  user: fixture-user\n"],
-      ["tab indentation", "github.com:\n\toauth_token: gho_fixture\n"],
-      ["a scalar host", "github.com: gho_fixture\n"],
-      ["a token reference", "github.com:\n  oauth_token: $GH_TOKEN\n"],
-    ])(
-      "marks a present but unusable GitHub CLI store (%s) as a credential that exists",
-      async (_label, text) => {
-        writeGhHosts(text);
-        stubRejectingApi();
-
-        const result = await readQuota("copilot");
-        const attempts = attemptsFor(result, "gh:hosts.yml");
-
-        expect(attempts.length).toBeGreaterThan(0);
-        for (const attempt of attempts) {
-          expect(attempt.credentialPresent).toBe(true);
-        }
-        expect(result.state.status).toBe("auth_required");
-      },
-    );
-
-    it.each([
-      "{invalid",
-      JSON.stringify({
-        lastLoggedInUser: {
-          host: "https://github.com",
-          login: "synthetic-user",
-        },
-      }),
-    ])(
-      "keeps a present unsupported native source visible when a sibling answers",
-      async (text) => {
-        const dir = process.env.COPILOT_HOME!;
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, "config.json"), text);
-        writeGhHosts("github.com:\n  oauth_token: gho_synthetic\n");
-        vi.stubGlobal(
-          "fetch",
-          vi.fn(
-            async () =>
-              new Response(JSON.stringify({ copilot_plan: "individual" })),
-          ),
-        );
-        const result = await readQuota("copilot");
-        expect(result.state.status).toBe("fresh");
-        const attempt = attemptsFor(result, "copilot-cli:keychain")[0];
-        expect(attempt.status).toBe("skipped");
-        expect(
-          attempt.credentialPresent === true || attempt.degraded === false,
-        ).toBe(true);
-      },
-    );
-
-    it("probes every readable store's token, in declared order, before a sign-in verdict", async () => {
-      writeAppsJson('{"github.com":{"oauth_token":"apps-probe-token"}}');
-      writeGhHosts("github.com:\n  oauth_token: gho_probe_fixture\n");
-      const api = stubRejectingApi();
-
-      const result = await readQuota("copilot");
-
-      expect(api.bearers).toEqual([
-        "Bearer apps-probe-token",
-        "Bearer gho_probe_fixture",
-      ]);
-      expect(result.state.status).toBe("auth_required");
     });
   });
 

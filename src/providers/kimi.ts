@@ -839,7 +839,7 @@ function cliCredentialFailureFor(
  * No source yielded quota windows, but at least one proved live with an
  * authenticated, established-empty `/usages` body (a Free-tier account).
  * That is a usable credential with nothing to report, not an error: report
- * fresh with no windows, mirroring the Copilot entitlement-only precedent.
+ * fresh with no windows, matching the entitlement-only precedent.
  * Per README Cache, a fresh reading with no windows clears this context's
  * cache slot rather than serving a stale one.
  */

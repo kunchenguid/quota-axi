@@ -39,8 +39,6 @@ export const PROVIDER_IDS = [
 
 export type ProviderSource =
   | "oauth"
-  | "pi:openai-codex"
-  | `pi:openai-codex-${string}`
   | "cli-rpc"
   | "cli"
   | "api"
@@ -442,10 +440,10 @@ export type ProviderAdapter = {
   label: string;
   /**
    * Credential sources that can hold a credential without showing the user
-   * has this provider, such as Copilot's GitHub CLI fallback. A skip there,
-   * or a request through it that was definitively refused, is not evidence
-   * of use when the human report folds providers that are not set up; a
-   * request through it that failed transiently still is.
+   * has this provider, such as a sibling tool's own login store. A skip
+   * there, or a request through it that was definitively refused, is not
+   * evidence of use when the human report folds providers that are not set
+   * up; a request through it that failed transiently still is.
    */
   incidentalSources?: readonly string[];
   /**

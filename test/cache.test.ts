@@ -13,18 +13,15 @@ import {
   deleteCachedProvider,
   readCachedClaudeProvider,
   readCachedCommandCodeProvider,
-  readCachedCodexProvider,
   readCachedKimiProvider,
   readCachedDevinProvider,
   readCachedMiniMaxProvider,
   readCachedProvider,
   readCachedZaiProvider,
   readReusableProviders,
-  retireCodexAccount,
   stampClaudeReadingContext,
   stampReadingInputs,
   writeCachedProviders,
-  stampCodexStoredAccountId,
 } from "../src/cache.js";
 import { inputsDigest } from "../src/lib/input-trace.js";
 import { annotateQuotaAdvice } from "../src/advice.js";
@@ -103,75 +100,11 @@ describe("quota cache", () => {
     expect(readFileSync(cacheFilePath(), "utf8")).toBe(before);
   });
 
-  it("serves Codex stale quota only for a matching stored account", () => {
-    useTempCache();
-    const snapshot = quota("codex", 42);
-    stampCodexStoredAccountId(snapshot, "acct-signed-in");
-    writeCachedProviders([snapshot]);
-
-    expect(readCachedCodexProvider(undefined, [])).toBeUndefined();
-    expect(readCachedCodexProvider(undefined, ["acct-other"])).toBeUndefined();
-    expect(
-      readCachedCodexProvider(undefined, ["acct-signed-in"]),
-    ).toMatchObject({
-      windows: [{ percentUsed: 42 }],
-    });
-  });
-
-  it("continues from a mismatched Codex home snapshot to a matching keyless snapshot", () => {
-    useTempCache();
-    const foreignHome = quota("codex", 10);
-    foreignHome.accountKey = "codex-home";
-    stampCodexStoredAccountId(foreignHome, "acct-foreign");
-    const signedIn = quota("codex", 80);
-    stampCodexStoredAccountId(signedIn, "acct-signed-in");
-    writeCachedProviders([foreignHome, signedIn]);
-
-    expect(
-      readCachedCodexProvider("codex-home", ["acct-signed-in"]),
-    ).toMatchObject({ windows: [{ percentUsed: 80 }] });
-  });
-
-  it("retires only Codex snapshots stamped for rejected accounts", () => {
-    useTempCache();
-    const defaultA = quota("codex", 10);
-    const keyedA = quota("codex", 20);
-    keyedA.accountKey = "openai-codex";
-    const keyedB = quota("codex", 30);
-    keyedB.accountKey = "openai-codex-work";
-    const unstamped = quota("codex", 40);
-    unstamped.accountKey = "openai-codex-unstamped";
-    stampCodexStoredAccountId(defaultA, "acct-a");
-    stampCodexStoredAccountId(keyedA, "acct-a");
-    stampCodexStoredAccountId(keyedB, "acct-b");
-    writeCachedProviders([defaultA, keyedA, keyedB, unstamped]);
-
-    retireCodexAccount(["acct-a"]);
-
-    expect(readCachedProvider("codex")).toBeUndefined();
-    expect(readCachedProvider("codex", "openai-codex")).toBeUndefined();
-    expect(readCachedProvider("codex", "openai-codex-work")).toMatchObject({
-      windows: [{ percentUsed: 30 }],
-    });
-    expect(readCachedProvider("codex", "openai-codex-unstamped")).toMatchObject(
-      { windows: [{ percentUsed: 40 }] },
-    );
-  });
-
-  it("withholds legacy Codex snapshots without account context", () => {
-    useTempCache();
-    writeCachedProviders([quota("codex", 42)]);
-
-    expect(
-      readCachedCodexProvider(undefined, ["acct-signed-in"]),
-    ).toBeUndefined();
-  });
-
   it.each([true, false])(
     "leaves persistent snapshots untouched by native Claude reads with windows %s",
     (hasWindows) => {
       useTempCache();
-      writeCachedProviders([quota("claude", 20), quota("copilot", 30)]);
+      writeCachedProviders([quota("claude", 20), quota("cursor", 30)]);
       const before = readFileSync(cacheFilePath(), "utf8");
       const native = quota("claude", 80);
       native.source = "cli";
@@ -179,9 +112,9 @@ describe("quota cache", () => {
       if (!hasWindows) native.windows = [];
       writeCachedProviders([native]);
       expect(readFileSync(cacheFilePath(), "utf8")).toBe(before);
-      writeCachedProviders([native, quota("copilot", 40)]);
+      writeCachedProviders([native, quota("cursor", 40)]);
       expect(readCachedProvider("claude")?.windows[0]?.percentUsed).toBe(20);
-      expect(readCachedProvider("copilot")?.windows[0]?.percentUsed).toBe(40);
+      expect(readCachedProvider("cursor")?.windows[0]?.percentUsed).toBe(40);
     },
   );
 
@@ -206,7 +139,7 @@ describe("quota cache", () => {
     useTempCache();
     writeCachedProviders([
       {
-        ...quota("copilot", 20),
+        ...quota("cursor", 20),
         credits: {
           remaining: 49.27,
           unit: "cny",
@@ -218,7 +151,7 @@ describe("quota cache", () => {
       },
     ]);
 
-    expect(readCachedProvider("copilot")?.credits).toEqual({
+    expect(readCachedProvider("cursor")?.credits).toEqual({
       remaining: 49.27,
       unit: "cny",
       balances: [
@@ -228,86 +161,28 @@ describe("quota cache", () => {
     });
   });
 
-  it("invalidates Codex identities that do not exactly match duration", () => {
+  it("isolates sibling snapshots by account key", () => {
     useTempCache();
-    const file = cacheFilePath();
-    mkdirSync(dirname(file), { recursive: true });
-    const invalidWindows = [
-      {
-        id: "seven_day",
-        label: "week",
-        kind: "weekly",
-        windowSeconds: 604_800,
-      },
-      {
-        id: "five_hour",
-        label: "session",
-        kind: "session",
-        windowSeconds: 600_000,
-      },
-      {
-        id: "model:preview:7d",
-        label: "Preview week",
-        kind: "model",
-        windowSeconds: 18_000,
-      },
-      {
-        id: "weekly_2",
-        label: "week",
-        kind: "weekly",
-        windowSeconds: 604_800,
-      },
-    ];
-
-    for (const window of invalidWindows) {
-      writeFileSync(
-        file,
-        JSON.stringify({
-          schemaVersion: 1,
-          providers: [{ ...quota("codex", 20), windows: [window] }],
-        }),
-      );
-
-      expect(readCachedProvider("codex")).toBeUndefined();
-    }
-  });
-
-  it("retains the additive Pi Codex provider source", () => {
-    useTempCache();
-    const codex = quota("codex", 20);
-    codex.source = "pi:openai-codex";
-    codex.state.sourcesTried = ["oauth", "pi:openai-codex"];
-
-    writeCachedProviders([codex]);
-
-    expect(readCachedProvider("codex")).toMatchObject({
-      source: "pi:openai-codex",
-      state: { sourcesTried: ["oauth", "pi:openai-codex"] },
-    });
-  });
-
-  it("isolates Codex Pi sibling snapshots by account key", () => {
-    useTempCache();
-    const personal = quota("codex", 20);
-    personal.accountKey = "openai-codex";
-    personal.source = "pi:openai-codex";
-    personal.state.sourcesTried = ["pi:openai-codex"];
-    const work = quota("codex", 80);
-    work.accountKey = "openai-codex-work";
-    work.source = "pi:openai-codex-work";
-    work.state.sourcesTried = ["pi:openai-codex-work"];
+    const personal = quota("cursor", 20);
+    personal.accountKey = "cursor-personal";
+    personal.source = "api";
+    personal.state.sourcesTried = ["api"];
+    const work = quota("cursor", 80);
+    work.accountKey = "cursor-work";
+    work.source = "api";
+    work.state.sourcesTried = ["api"];
 
     writeCachedProviders([personal, work]);
 
-    expect(readCachedProvider("codex")).toBeUndefined();
-    expect(readCachedProvider("codex", "openai-codex")).toMatchObject({
-      accountKey: "openai-codex",
-      source: "pi:openai-codex",
+    expect(readCachedProvider("cursor")).toBeUndefined();
+    expect(readCachedProvider("cursor", "cursor-personal")).toMatchObject({
+      accountKey: "cursor-personal",
+      source: "api",
       windows: [{ percentUsed: 20 }],
     });
-    expect(readCachedProvider("codex", "openai-codex-work")).toMatchObject({
-      accountKey: "openai-codex-work",
-      source: "pi:openai-codex-work",
+    expect(readCachedProvider("cursor", "cursor-work")).toMatchObject({
+      accountKey: "cursor-work",
+      source: "api",
       windows: [{ percentUsed: 80 }],
     });
     const payload = JSON.parse(readFileSync(cacheFilePath(), "utf8")) as {
@@ -318,17 +193,17 @@ describe("quota cache", () => {
 
   it("keeps an expanded report's filler key out of a later unexpanded report", () => {
     useTempCache();
-    const work = quota("codex", 20);
-    work.accountKey = "openai-codex-work";
+    const work = quota("cursor", 20);
+    work.accountKey = "cursor-work";
     const expanded = annotateQuotaAdvice({
       generatedAt: "2026-07-06T18:10:00Z",
-      providers: [work, quota("copilot", 40)],
+      providers: [work, quota("grok", 40)],
     });
     expect(expanded.schemaVersion).toBe(6);
     expect(expanded.providers[1]?.accountKey).toBe("default");
 
     writeCachedProviders(expanded.providers);
-    const cached = readCachedProvider("copilot");
+    const cached = readCachedProvider("grok");
     expect(cached).toMatchObject({ windows: [{ percentUsed: 40 }] });
     expect(cached?.accountKey).toBeUndefined();
 
@@ -348,10 +223,10 @@ describe("quota cache", () => {
     expect(later.providers[0]?.accountKey).toBeUndefined();
   });
 
-  it("retains exact known and unfamiliar Codex cache identities", () => {
+  it("retains exact known and unfamiliar cache window identities", () => {
     useTempCache();
-    const codex = quota("codex", 20);
-    codex.windows = [
+    const snapshot = quota("cursor", 20);
+    snapshot.windows = [
       {
         id: "spend_control",
         label: "workspace credit cap",
@@ -385,9 +260,9 @@ describe("quota cache", () => {
         windowSeconds: 600_000,
       },
     ];
-    writeCachedProviders([codex]);
+    writeCachedProviders([snapshot]);
 
-    expect(readCachedProvider("codex")?.windows.map(({ id }) => id)).toEqual([
+    expect(readCachedProvider("cursor")?.windows.map(({ id }) => id)).toEqual([
       "spend_control",
       "five_hour",
       "weekly",
@@ -398,7 +273,7 @@ describe("quota cache", () => {
 
   it("merges fresh provider snapshots into existing cache", () => {
     useTempCache();
-    writeCachedProviders([quota("claude", 10), quota("codex", 20)]);
+    writeCachedProviders([quota("claude", 10), quota("cursor", 20)]);
     writeCachedProviders([quota("claude", 30)]);
 
     const payload = JSON.parse(readFileSync(cacheFilePath(), "utf8")) as {
@@ -407,14 +282,14 @@ describe("quota cache", () => {
 
     expect(payload.providers.map((provider) => provider.provider)).toEqual([
       "claude",
-      "codex",
+      "cursor",
     ]);
     expect(
       payload.providers.find((provider) => provider.provider === "claude")
         ?.windows[0].percentUsed,
     ).toBe(30);
     expect(
-      payload.providers.find((provider) => provider.provider === "codex")
+      payload.providers.find((provider) => provider.provider === "cursor")
         ?.windows[0].percentUsed,
     ).toBe(20);
     expect(payload.providers.every((provider) => !provider.account)).toBe(true);
@@ -563,13 +438,13 @@ describe("quota cache", () => {
     expect(raw).not.toContain("job-1");
   });
 
-  it("never writes a Copilot native snapshot over a servable legacy one", () => {
+  it("never writes a native Claude snapshot over a servable legacy one", () => {
     useTempCache();
-    writeCachedProviders([quota("copilot", 18)]);
+    writeCachedProviders([quota("claude", 18)]);
 
-    writeCachedProviders([{ ...quota("copilot", 55), source: "cli" as const }]);
+    writeCachedProviders([{ ...quota("claude", 55), source: "cli" as const }]);
 
-    expect(readCachedProvider("copilot")).toMatchObject({
+    expect(readCachedProvider("claude")).toMatchObject({
       source: "oauth",
       windows: [{ percentUsed: 18 }],
     });
@@ -871,7 +746,7 @@ oauth_host = "https://auth.kimi.ai"
 
   it("retains a used-share parent marker without inventing remaining", () => {
     useTempCache();
-    const provider = quota("copilot", 40);
+    const provider = quota("cursor", 40);
     provider.windows.push({
       id: "month_code",
       label: "code month",
@@ -882,7 +757,7 @@ oauth_host = "https://auth.kimi.ai"
 
     writeCachedProviders([provider]);
 
-    const cached = readCachedProvider("copilot")?.windows[1];
+    const cached = readCachedProvider("cursor")?.windows[1];
     expect(cached).toMatchObject({
       id: "month_code",
       percentUsed: 25,
@@ -967,8 +842,8 @@ oauth_host = "https://auth.kimi.ai"
 
   it("clears a stale snapshot after a fresh no-window report", () => {
     useTempCache();
-    writeCachedProviders([quota("claude", 10), quota("copilot", 20)]);
-    writeCachedProviders([quotaWithoutWindows("copilot")]);
+    writeCachedProviders([quota("claude", 10), quota("cursor", 20)]);
+    writeCachedProviders([quotaWithoutWindows("cursor")]);
 
     const payload = JSON.parse(readFileSync(cacheFilePath(), "utf8")) as {
       providers: ProviderQuota[];
@@ -977,7 +852,7 @@ oauth_host = "https://auth.kimi.ai"
     expect(payload.providers.map((provider) => provider.provider)).toEqual([
       "claude",
     ]);
-    expect(readCachedProvider("copilot")).toBeUndefined();
+    expect(readCachedProvider("cursor")).toBeUndefined();
   });
 
   it("clears Alibaba after a fresh empty CLI report", () => {
@@ -1202,9 +1077,7 @@ function tracedInputs() {
 
 function providerLabel(provider: ProviderId): string {
   if (provider === "claude") return "Claude";
-  if (provider === "codex") return "Codex";
   if (provider === "cursor") return "Cursor";
-  if (provider === "copilot") return "GitHub Copilot";
   if (provider === "grok") return "Grok";
   if (provider === "zai") return "Z.AI";
   if (provider === "agy") return "Antigravity";

@@ -415,7 +415,7 @@ function parseSortValue(value: string | undefined): ModelSortKey {
 /**
  * Union every `--provider` value in first-seen order. `parseProviders`
  * already de-duplicates within one value; this de-duplicates across repeats,
- * so `--provider zai --provider codex` equals `--provider zai,codex`.
+ * so `--provider zai --provider claude` equals `--provider zai,claude`.
  */
 function parseProviderScope(
   values: readonly string[],

@@ -23,9 +23,7 @@ import type {
 } from "../src/types.js";
 
 const originalClaudeProvider = PROVIDERS.claude;
-const originalCodexProvider = PROVIDERS.codex;
 const originalCursorProvider = PROVIDERS.cursor;
-const originalCopilotProvider = PROVIDERS.copilot;
 const originalGrokProvider = PROVIDERS.grok;
 const originalKimiProvider = PROVIDERS.kimi;
 const originalZaiProvider = PROVIDERS.zai;
@@ -43,7 +41,6 @@ const originalMuseProvider = PROVIDERS.muse;
 const originalHiggsfieldProvider = PROVIDERS.higgsfield;
 const originalXdgCacheHome = process.env.XDG_CACHE_HOME;
 const originalClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
-const originalCodexHome = process.env.CODEX_HOME;
 const originalMinimaxApiKey = process.env.MINIMAX_API_KEY;
 const originalMimoApiKey = process.env.MIMO_API_KEY;
 const originalDeepSeekApiKey = process.env.DEEPSEEK_API_KEY;
@@ -57,9 +54,7 @@ let tempDir: string | undefined;
 
 afterEach(() => {
   PROVIDERS.claude = originalClaudeProvider;
-  PROVIDERS.codex = originalCodexProvider;
   PROVIDERS.cursor = originalCursorProvider;
-  PROVIDERS.copilot = originalCopilotProvider;
   PROVIDERS.grok = originalGrokProvider;
   PROVIDERS.kimi = originalKimiProvider;
   PROVIDERS.zai = originalZaiProvider;
@@ -79,7 +74,6 @@ afterEach(() => {
   if (originalXdgCacheHome === undefined) delete process.env.XDG_CACHE_HOME;
   else process.env.XDG_CACHE_HOME = originalXdgCacheHome;
   restoreEnvironment("CLAUDE_CONFIG_DIR", originalClaudeConfigDir);
-  restoreEnvironment("CODEX_HOME", originalCodexHome);
   restoreEnvironment("MINIMAX_API_KEY", originalMinimaxApiKey);
   restoreEnvironment("MIMO_API_KEY", originalMimoApiKey);
   restoreEnvironment("DEEPSEEK_API_KEY", originalDeepSeekApiKey);
@@ -99,9 +93,7 @@ describe("CLI flag parsing", () => {
   it("defaults to all supported providers", () => {
     expect(parseFlags([]).providers).toEqual([
       "claude",
-      "codex",
       "cursor",
-      "copilot",
       "grok",
       "kimi",
       "zai",
@@ -122,39 +114,42 @@ describe("CLI flag parsing", () => {
 
   it("scopes comma-separated providers", () => {
     expect(parseFlags(["--provider", "claude"]).providers).toEqual(["claude"]);
-    expect(
-      parseFlags(["--provider=cursor,copilot,grok,kimi"]).providers,
-    ).toEqual(["cursor", "copilot", "grok", "kimi"]);
-    expect(parseFlags(["--provider=cursor,copilot,grok"]).providers).toEqual([
+    expect(parseFlags(["--provider=cursor,grok,kimi,zai"]).providers).toEqual([
       "cursor",
-      "copilot",
       "grok",
+      "kimi",
+      "zai",
+    ]);
+    expect(parseFlags(["--provider=cursor,grok,kimi"]).providers).toEqual([
+      "cursor",
+      "grok",
+      "kimi",
     ]);
     expect(parseFlags(["--provider", "agy"]).providers).toEqual(["agy"]);
   });
 
   it("accumulates repeated --provider flags in first-seen order", () => {
     expect(
-      parseFlags(["--provider", "zai", "--provider", "codex"]).providers,
-    ).toEqual(["zai", "codex"]);
-    expect(parseFlags(["--provider", "zai,codex"]).providers).toEqual([
+      parseFlags(["--provider", "zai", "--provider", "cursor"]).providers,
+    ).toEqual(["zai", "cursor"]);
+    expect(parseFlags(["--provider", "zai,cursor"]).providers).toEqual([
       "zai",
-      "codex",
+      "cursor",
     ]);
     expect(
       parseFlags([
         "--provider",
-        "codex",
-        "--provider=zai,codex",
+        "cursor",
+        "--provider=zai,cursor",
         "--provider",
         "claude",
       ]).providers,
-    ).toEqual(["codex", "zai", "claude"]);
+    ).toEqual(["cursor", "zai", "claude"]);
     expect(
       parseFlags(["--provider", "zai", "--provider", "zai"]).providers,
     ).toEqual(["zai"]);
     expect(
-      parseFlags(["--provider", "zai", "--provider", "codex"])
+      parseFlags(["--provider", "zai", "--provider", "cursor"])
         .explicitProviders,
     ).toBe(true);
     expect(
@@ -175,9 +170,7 @@ describe("CLI flag parsing", () => {
       {
         providers: [
           "claude",
-          "codex",
           "cursor",
-          "copilot",
           "grok",
           "kimi",
           "zai",
@@ -251,7 +244,7 @@ describe("CLI flag parsing", () => {
     expect(parseFlags(["--tui", "--all"]).all).toBe(true);
     expect(parseFlags(["--tui"]).all).toBe(false);
     expect(parseFlags(["--provider", "zai"]).explicitProviders).toBe(true);
-    expect(parseFlags(["--provider=zai,codex"]).explicitProviders).toBe(true);
+    expect(parseFlags(["--provider=zai,claude"]).explicitProviders).toBe(true);
     expect(parseFlags([]).explicitProviders).toBe(false);
   });
 
@@ -424,7 +417,7 @@ describe("delegated credential refresh wiring", () => {
     ).rejects.toThrow("requires --once with --tui");
     await expect(
       quotaCommand(
-        ["--provider", "codex", "--allow-claude-inference"],
+        ["--provider", "cursor", "--allow-claude-inference"],
         undefined,
       ),
     ).rejects.toThrow("requires the claude provider");
@@ -471,7 +464,10 @@ describe("delegated credential refresh wiring", () => {
       "--profile-only requires exactly one --provider selector",
     );
     await expect(
-      quotaCommand(["--provider", "claude,codex", "--profile-only"], undefined),
+      quotaCommand(
+        ["--provider", "claude,cursor", "--profile-only"],
+        undefined,
+      ),
     ).rejects.toThrow(
       "--profile-only requires exactly one --provider selector",
     );
@@ -492,12 +488,6 @@ describe("delegated credential refresh wiring", () => {
       quotaCommand(["--provider", "claude", "--profile-only"], undefined),
     ).rejects.toThrow(
       "--profile-only with --provider claude requires explicit CLAUDE_CONFIG_DIR",
-    );
-    delete process.env.CODEX_HOME;
-    await expect(
-      quotaCommand(["--provider", "codex", "--profile-only"], undefined),
-    ).rejects.toThrow(
-      "--profile-only with --provider codex requires explicit CODEX_HOME",
     );
     expect(seen).toEqual([]);
   });
@@ -621,11 +611,11 @@ describe("CLI quota rendering", () => {
   it("surfaces keychain access advice in TOON when stale quota is blocked by a skipped keychain prompt", async () => {
     useTempCache();
     PROVIDERS.claude = providerWithQuota(staleClaudeQuota());
-    PROVIDERS.codex = providerWithQuota(freshCodexQuota());
+    PROVIDERS.zai = providerWithQuota(freshSessionQuota("zai", "Z.AI"));
     const chunks: string[] = [];
 
     await main({
-      argv: ["--provider", "claude,codex"],
+      argv: ["--provider", "claude,zai"],
       binPath: "quota-axi",
       stdout: {
         write(chunk) {
@@ -651,17 +641,17 @@ describe("CLI quota rendering", () => {
     expect(output).toContain(
       'Tell your user: run `quota-axi --allow-keychain-prompt` once and approve Keychain access ("Always Allow") so quota-axi can read claude\'s live quota.',
     );
-    // Codex still reports remaining; its only bound is an idle session with
+    // Z.AI still reports remaining; its only bound is an idle session with
     // no resetsAt, so fail-closed runway is unknown (literal `unknown`
     // spendPriority) and the bound is named unmeasurable rather than
     // inventing through_reset.
     expect(output).toContain(
-      "codex,all_models,unmeasurable,five_hour blocks runway,none",
+      "zai,all_models,unmeasurable,five_hour blocks runway,none",
     );
     expect(output).toContain(
-      "codex,all_models,100,unknown,unknown,unknown,five_hour,unknown",
+      "zai,all_models,100,unknown,unknown,unknown,five_hour,unknown",
     );
-    expect(output).not.toContain("codex,all,");
+    expect(output).not.toContain("zai,all,");
   });
 
   it("advertises the inference opt-in when the env token's scope denial is the final Claude failure", async () => {
@@ -938,11 +928,11 @@ describe("CLI quota rendering", () => {
   it("surfaces keychain access advice in JSON when stale quota is blocked by a skipped keychain prompt", async () => {
     useTempCache();
     PROVIDERS.claude = providerWithQuota(staleClaudeQuota());
-    PROVIDERS.codex = providerWithQuota(freshCodexQuota());
+    PROVIDERS.zai = providerWithQuota(freshSessionQuota("zai", "Z.AI"));
     const chunks: string[] = [];
 
     await main({
-      argv: ["--provider", "claude,codex", "--json"],
+      argv: ["--provider", "claude,zai", "--json"],
       binPath: "quota-axi",
       stdout: {
         write(chunk) {
@@ -956,8 +946,8 @@ describe("CLI quota rendering", () => {
     const claude = output.providers.find(
       (provider) => provider.provider === "claude",
     );
-    const codex = output.providers.find(
-      (provider) => provider.provider === "codex",
+    const zai = output.providers.find(
+      (provider) => provider.provider === "zai",
     );
     expect(output.schemaVersion).toBe(5);
     expect(claude?.state.reason).toBe("keychain_access_required");
@@ -989,8 +979,8 @@ describe("CLI quota rendering", () => {
     expect(output.help).toContain(
       'Tell your user: run `quota-axi --allow-keychain-prompt` once and approve Keychain access ("Always Allow") so quota-axi can read claude\'s live quota.',
     );
-    expect(codex?.state.reason).toBeUndefined();
-    expect(codex?.state.remedyCommand).toBeUndefined();
+    expect(zai?.state.reason).toBeUndefined();
+    expect(zai?.state.remedyCommand).toBeUndefined();
   });
 
   it("does not surface keychain access advice when a provider is fresh", async () => {
@@ -1006,11 +996,11 @@ describe("CLI quota rendering", () => {
         { source: "oauth", status: "success" },
       ],
     });
-    PROVIDERS.codex = providerWithQuota(freshCodexQuota());
+    PROVIDERS.zai = providerWithQuota(freshSessionQuota("zai", "Z.AI"));
     const chunks: string[] = [];
 
     await main({
-      argv: ["--provider", "claude,codex", "--json"],
+      argv: ["--provider", "claude,zai", "--json"],
       binPath: "quota-axi",
       stdout: {
         write(chunk) {
@@ -1041,11 +1031,11 @@ describe("CLI quota rendering", () => {
         { source: "keychain", status: "skipped", error: "credentials_missing" },
       ],
     });
-    PROVIDERS.codex = providerWithQuota(freshCodexQuota());
+    PROVIDERS.zai = providerWithQuota(freshSessionQuota("zai", "Z.AI"));
     const chunks: string[] = [];
 
     await main({
-      argv: ["--provider", "claude,codex", "--json"],
+      argv: ["--provider", "claude,zai", "--json"],
       binPath: "quota-axi",
       stdout: {
         write(chunk) {
@@ -1080,11 +1070,11 @@ describe("CLI quota rendering", () => {
         },
       ],
     });
-    PROVIDERS.codex = providerWithQuota(freshCodexQuota());
+    PROVIDERS.zai = providerWithQuota(freshSessionQuota("zai", "Z.AI"));
     const chunks: string[] = [];
 
     await main({
-      argv: ["--provider", "claude,codex", "--json"],
+      argv: ["--provider", "claude,zai", "--json"],
       binPath: "quota-axi",
       stdout: {
         write(chunk) {
@@ -1180,9 +1170,9 @@ describe("CLI quota rendering", () => {
       ],
       state: { status: "fresh", stale: false, sourcesTried: ["oauth"] },
     });
-    PROVIDERS.codex = providerWithQuota({
-      provider: "codex",
-      label: "Codex",
+    PROVIDERS.zai = providerWithQuota({
+      provider: "zai",
+      label: "Z.AI",
       source: "oauth",
       windows: [
         {
@@ -1198,7 +1188,7 @@ describe("CLI quota rendering", () => {
       state: { status: "fresh", stale: false, sourcesTried: ["oauth"] },
     });
 
-    const compact = await capture(["--provider", "claude,codex"]);
+    const compact = await capture(["--provider", "claude,zai"]);
     expect(compact).toContain(
       "quota[2]{provider,scope,effectivePercentRemaining,spendPriority,runway,confidence,limitedBy,resetsAt}:",
     );
@@ -1206,7 +1196,7 @@ describe("CLI quota rendering", () => {
       'claude,all_models,1,-0.5102,projected_exhaustion,established,five_hour,"2026-07-15T12:06:00.000Z"',
     );
     expect(compact).toContain(
-      'codex,all_models,55,-0.4395,projected_exhaustion,established,weekly,"2026-07-20T01:12:00.000Z"',
+      'zai,all_models,55,-0.4395,projected_exhaustion,established,weekly,"2026-07-20T01:12:00.000Z"',
     );
     // Every finite-runway quota row joins one exhaustion row on provider+scope.
     expect(compact).toContain(
@@ -1216,13 +1206,13 @@ describe("CLI quota rendering", () => {
       'claude,all_models,178,"2026-07-15T12:02:58.181Z",five_hour',
     );
     expect(compact).toContain(
-      'codex,all_models,258720,"2026-07-18T11:52:00.000Z",weekly',
+      'zai,all_models,258720,"2026-07-18T11:52:00.000Z",weekly',
     );
     expect(compact).toContain("attention[0]:");
     expect(compact).not.toContain("windows[");
     expect(compact).not.toContain("worstReserve");
 
-    const full = await capture(["--provider", "claude,codex", "--full"]);
+    const full = await capture(["--provider", "claude,zai", "--full"]);
     expect(full).toContain(
       "windows[2]{provider,id,label,percentRemaining,resetsAt,pace,reserve,burnMultiple,timeRemainingPercent,elapsedPercent,cycleSeconds,projectedExhaustedAt,confidence}:",
     );
@@ -1233,7 +1223,7 @@ describe("CLI quota rendering", () => {
     );
 
     const json = JSON.parse(
-      await capture(["--provider", "claude,codex", "--json"]),
+      await capture(["--provider", "claude,zai", "--json"]),
     ) as QuotaAxiResponse;
     expect(json.providers[0]?.windows[0]?.pace?.reservePercentPoints).toBe(-1);
   });
@@ -1356,14 +1346,14 @@ describe("CLI quota rendering", () => {
 
   it("renders the card-grid report for --tui and composes with --provider", async () => {
     useTempCache();
-    PROVIDERS.codex = providerWithQuota(freshCodexQuota());
-    const output = await capture(["--tui", "--provider", "codex"]);
+    PROVIDERS.zai = providerWithQuota(freshSessionQuota("zai", "Z.AI"));
+    const output = await capture(["--tui", "--provider", "zai"]);
 
-    expect(output).toContain("╭─ ● codex ");
+    expect(output).toContain("╭─ ● zai ");
     expect(output).toContain("1 live");
     // `--json` demotion happens at the serialiser, so the human report still
     // draws provenance and per-window detail from the full in-memory model.
-    expect(output).toContain("cli-rpc");
+    expect(output).toContain("pro · api");
     expect(output).toContain("session");
     expect(output).not.toContain("claude");
     expect(output).not.toContain("providers[");
@@ -1374,17 +1364,17 @@ describe("CLI quota rendering", () => {
 
   it("renders one --tui frame for --once without live control sequences", async () => {
     useTempCache();
-    PROVIDERS.codex = providerWithQuota(freshCodexQuota());
+    PROVIDERS.zai = providerWithQuota(freshSessionQuota("zai", "Z.AI"));
     const output = await capture([
       "--tui",
       "--once",
       "--refresh",
       "1m",
       "--provider",
-      "codex",
+      "zai",
     ]);
 
-    expect(output).toContain("╭─ ● codex ");
+    expect(output).toContain("╭─ ● zai ");
     expect(output).not.toContain("Press q to quit");
     expect(output).not.toContain("\x1b[?1049h");
     expect(process.exitCode).toBeUndefined();
@@ -1394,17 +1384,18 @@ describe("CLI quota rendering", () => {
 describe("human report folding for providers that are not set up", () => {
   /**
    * One live provider, one whose credential is present behind a prompt, a
-   * Copilot whose only credential is a keyring-stored GitHub CLI login, and
-   * every other provider with nothing set up at all. Antigravity, Alibaba, and
-   * Command Code carry the attempts their real adapters record when nothing is
-   * installed or configured, each wording absence its own way.
+   * provider whose only credential is a keyring-stored sibling login that its
+   * adapter declares incidental, and every other provider with nothing set up
+   * at all. Antigravity, Alibaba, and Command Code carry the attempts their
+   * real adapters record when nothing is installed or configured, each wording
+   * absence its own way.
    */
   function stubFoldFleet(): void {
     useTempCache();
     for (const id of Object.keys(PROVIDERS) as ProviderQuota["provider"][]) {
       PROVIDERS[id] = providerWithQuota(notSetUpQuota(id));
     }
-    PROVIDERS.codex = providerWithQuota(freshCodexQuota());
+    PROVIDERS.cursor = providerWithQuota(freshSessionQuota("cursor", "Cursor"));
     PROVIDERS.claude = providerWithQuota({
       ...notSetUpQuota("claude"),
       attempts: [
@@ -1421,12 +1412,12 @@ describe("human report folding for providers that are not set up", () => {
         },
       ],
     });
-    PROVIDERS.copilot = {
+    PROVIDERS.muse = {
       ...providerWithQuota({
-        ...notSetUpQuota("copilot"),
+        ...notSetUpQuota("muse"),
         attempts: [
           {
-            source: "apps-json",
+            source: "muse-keychain",
             status: "skipped",
             error: "credentials_missing",
           },
@@ -1494,28 +1485,28 @@ describe("human report folding for providers that are not set up", () => {
     const output = await capture(["--tui", "--once"]);
 
     expect(output.trimEnd().split("\n").slice(-3)).toEqual([
-      "  ○ not set up  cursor · copilot · grok · kimi · zai · agy · alibaba · opencode-go · commandcode",
-      "                minimax · mimo · deepseek · openrouter · elevenlabs · devin · muse · higgsfield",
+      "  ○ not set up  grok · kimi · zai · agy · alibaba · opencode-go · commandcode · minimax · mimo",
+      "                deepseek · openrouter · elevenlabs · devin · muse · higgsfield",
       "                quota-axi auth shows where each is read",
     ]);
     expect(output).not.toMatch(/╭─ ○ (agy|alibaba|commandcode) /);
 
     expect(output).toMatch(
-      /· 1 live · 0 stale · 1 needs attention · 17 not set up\n/,
+      /· 1 live · 0 stale · 1 needs attention · 15 not set up\n/,
     );
-    expect(output).toContain("╭─ ● codex ");
+    expect(output).toContain("╭─ ● cursor ");
     expect(output).toContain("╭─ ○ claude ");
-    expect(output).toContain("  ○ not set up  cursor · copilot · grok · kimi");
+    expect(output).toContain("  ○ not set up  grok · kimi · zai");
     expect(output).toContain("quota-axi auth shows where each is read");
-    expect(output).not.toMatch(/╭─ ○ (copilot|zai|elevenlabs) /);
+    expect(output).not.toMatch(/╭─ ○ (muse|zai|elevenlabs) /);
   });
 
   it("draws every provider as a card with --all", async () => {
     stubFoldFleet();
     const output = await capture(["--tui", "--once", "--all"]);
 
-    expect(output).toContain("  ○ not set up · 17\n");
-    expect(output).toContain("╭─ ○ copilot ");
+    expect(output).toContain("  ○ not set up · 15\n");
+    expect(output).toContain("╭─ ○ muse ");
     expect(output).toContain("╭─ ○ elevenlabs ");
     expect(output).toContain("╭─ ○ higgsfield ");
     expect(output).not.toContain("quota-axi auth shows where each is read");
@@ -1527,7 +1518,7 @@ describe("human report folding for providers that are not set up", () => {
       "--tui",
       "--once",
       "--provider",
-      "zai,codex",
+      "zai,cursor",
     ]);
 
     expect(output).toMatch(
@@ -1580,7 +1571,7 @@ describe("human report folding for providers that are not set up", () => {
 
       process.stdin.emit("data", Buffer.from("a"));
       await settle("a hide not set up");
-      expect(lastFrame()).toContain("  ○ not set up · 17");
+      expect(lastFrame()).toContain("  ○ not set up · 15");
       expect(lastFrame()).toContain("╭─ ○ zai ");
 
       process.stdin.emit("data", Buffer.from("q"));
@@ -2006,13 +1997,13 @@ describe("new provider public quota output", () => {
 });
 
 describe("--tui theme selection", () => {
-  const MOCHA_CODEX = "\x1b[1;38;2;148;226;213m";
-  const LATTE_CODEX = "\x1b[1;38;2;23;146;153m";
-  const tuiOnce = ["--tui", "--once", "--provider", "codex"];
+  const MOCHA_ZAI = "\x1b[1;38;2;129;216;209m";
+  const LATTE_ZAI = "\x1b[1;38;2;0;130;110m";
+  const tuiOnce = ["--tui", "--once", "--provider", "zai"];
 
   beforeEach(() => {
     useTempCache();
-    PROVIDERS.codex = providerWithQuota(freshCodexQuota());
+    PROVIDERS.zai = providerWithQuota(freshSessionQuota("zai", "Z.AI"));
     process.env.FORCE_COLOR = "3";
     delete process.env.QUOTA_AXI_THEME;
     delete process.env.COLORFGBG;
@@ -2027,30 +2018,28 @@ describe("--tui theme selection", () => {
 
   it("renders Mocha by default with nothing set", async () => {
     const output = await capture(tuiOnce);
-    expect(output).toContain(MOCHA_CODEX);
-    expect(output).not.toContain(LATTE_CODEX);
+    expect(output).toContain(MOCHA_ZAI);
+    expect(output).not.toContain(LATTE_ZAI);
     expect(output).toBe(await capture([...tuiOnce, "--theme", "dark"]));
     expect(systemTheme.resolveSystemTuiTheme).not.toHaveBeenCalled();
   });
 
   it("renders Latte for --theme light and Mocha for --theme dark", async () => {
     expect(await capture([...tuiOnce, "--theme", "light"])).toContain(
-      LATTE_CODEX,
+      LATTE_ZAI,
     );
-    expect(await capture([...tuiOnce, "--theme", "dark"])).toContain(
-      MOCHA_CODEX,
-    );
+    expect(await capture([...tuiOnce, "--theme", "dark"])).toContain(MOCHA_ZAI);
   });
 
   it("honors QUOTA_AXI_THEME when the flag is absent", async () => {
     process.env.QUOTA_AXI_THEME = "light";
-    expect(await capture(tuiOnce)).toContain(LATTE_CODEX);
+    expect(await capture(tuiOnce)).toContain(LATTE_ZAI);
   });
 
   it("resolves --theme system once for --once", async () => {
     vi.mocked(systemTheme.resolveSystemTuiTheme).mockResolvedValue("light");
     expect(await capture([...tuiOnce, "--theme", "system"])).toContain(
-      LATTE_CODEX,
+      LATTE_ZAI,
     );
     expect(systemTheme.resolveSystemTuiTheme).toHaveBeenCalledOnce();
   });
@@ -2058,14 +2047,12 @@ describe("--tui theme selection", () => {
   it("honors QUOTA_AXI_THEME=system and lets the flag override it", async () => {
     vi.mocked(systemTheme.resolveSystemTuiTheme).mockResolvedValue("light");
     process.env.QUOTA_AXI_THEME = "system";
-    expect(await capture(tuiOnce)).toContain(LATTE_CODEX);
-    expect(await capture([...tuiOnce, "--theme", "dark"])).toContain(
-      MOCHA_CODEX,
-    );
+    expect(await capture(tuiOnce)).toContain(LATTE_ZAI);
+    expect(await capture([...tuiOnce, "--theme", "dark"])).toContain(MOCHA_ZAI);
     expect(systemTheme.resolveSystemTuiTheme).toHaveBeenCalledOnce();
     process.env.QUOTA_AXI_THEME = "dark";
     expect(await capture([...tuiOnce, "--theme", "system"])).toContain(
-      LATTE_CODEX,
+      LATTE_ZAI,
     );
     expect(systemTheme.resolveSystemTuiTheme).toHaveBeenCalledTimes(2);
   });
@@ -2111,13 +2098,13 @@ describe("--tui theme selection", () => {
       run = capture([
         "--tui",
         "--provider",
-        "codex",
+        "zai",
         "--theme",
         "system",
         "--refresh",
         "30s",
       ]);
-      await settle(() => (painted.at(-1) ?? "").includes(MOCHA_CODEX));
+      await settle(() => (painted.at(-1) ?? "").includes(MOCHA_ZAI));
       const frames = painted.length;
       process.stdin.emit("data", Buffer.from("j"));
       await settle(() => painted.length > frames);
@@ -2128,14 +2115,14 @@ describe("--tui theme selection", () => {
       // The selected setting is fixed; only the OS appearance is re-read.
       process.env.QUOTA_AXI_THEME = "invalid";
       process.stdin.emit("data", Buffer.from("r"));
-      await settle(() => (painted.at(-1) ?? "").includes(LATTE_CODEX));
+      await settle(() => (painted.at(-1) ?? "").includes(LATTE_ZAI));
       expect(systemTheme.resolveSystemTuiTheme).toHaveBeenCalledTimes(2);
 
       await vi.advanceTimersByTimeAsync(30_000);
-      await settle(() => (painted.at(-1) ?? "").includes(MOCHA_CODEX));
+      await settle(() => (painted.at(-1) ?? "").includes(MOCHA_ZAI));
       expect(systemTheme.resolveSystemTuiTheme).toHaveBeenCalledTimes(3);
       process.stdin.emit("data", Buffer.from("q"));
-      expect(await run).toContain(MOCHA_CODEX);
+      expect(await run).toContain(MOCHA_ZAI);
       expect(systemTheme.resolveSystemTuiTheme).toHaveBeenCalledTimes(3);
     } finally {
       process.stdin.emit("data", Buffer.from("q"));
@@ -2150,12 +2137,10 @@ describe("--tui theme selection", () => {
 
   it("lets --theme win over QUOTA_AXI_THEME", async () => {
     process.env.QUOTA_AXI_THEME = "light";
-    expect(await capture([...tuiOnce, "--theme", "dark"])).toContain(
-      MOCHA_CODEX,
-    );
+    expect(await capture([...tuiOnce, "--theme", "dark"])).toContain(MOCHA_ZAI);
     process.env.QUOTA_AXI_THEME = "invalid";
     expect(await capture([...tuiOnce, "--theme", "light"])).toContain(
-      LATTE_CODEX,
+      LATTE_ZAI,
     );
   });
 
@@ -2169,19 +2154,19 @@ describe("--tui theme selection", () => {
     const defaultOutput = await capture(tuiOnce);
     process.env.COLORFGBG = "0;15";
     expect(await capture(tuiOnce)).toBe(defaultOutput);
-    expect(defaultOutput).toContain(MOCHA_CODEX);
-    expect(defaultOutput).not.toContain(LATTE_CODEX);
+    expect(defaultOutput).toContain(MOCHA_ZAI);
+    expect(defaultOutput).not.toContain(LATTE_ZAI);
   });
 
   it("treats a blank QUOTA_AXI_THEME as unset", async () => {
     process.env.COLORFGBG = "0;15";
     for (const blank of ["", "   "]) {
       process.env.QUOTA_AXI_THEME = blank;
-      expect(await capture(tuiOnce)).toContain(MOCHA_CODEX);
+      expect(await capture(tuiOnce)).toContain(MOCHA_ZAI);
     }
     delete process.env.COLORFGBG;
     process.env.QUOTA_AXI_THEME = "";
-    expect(await capture(tuiOnce)).toContain(MOCHA_CODEX);
+    expect(await capture(tuiOnce)).toContain(MOCHA_ZAI);
   });
 
   it.each(["TOON", "JSON"] as const)(
@@ -2189,7 +2174,7 @@ describe("--tui theme selection", () => {
     async (format) => {
       const args = [
         "--provider",
-        "codex",
+        "zai",
         ...(format === "JSON" ? ["--json"] : []),
       ];
       const output = await capture(args);
@@ -2206,7 +2191,7 @@ describe("--tui theme selection", () => {
     // FORCE_COLOR=3 is set in beforeEach; stdout here is a capture sink, not a TTY.
     expect(process.stdout.isTTY).not.toBe(true);
     expect(await capture([...tuiOnce, "--theme", "light"])).toContain(
-      LATTE_CODEX,
+      LATTE_ZAI,
     );
   });
 
@@ -2229,12 +2214,7 @@ describe("default TOON decision blocks", () => {
   it("names every requested provider in quota[] or attention[]", async () => {
     useTempCache();
     PROVIDERS.claude = providerWithQuota(freshClaudeQuota());
-    PROVIDERS.codex = providerWithQuota({
-      ...freshCodexQuota(),
-      windows: [],
-    });
     PROVIDERS.cursor = providerWithQuota(cursorWithUnfamiliarWindow());
-    PROVIDERS.copilot = providerWithQuota(signedOutCopilotQuota());
     PROVIDERS.grok = providerWithQuota(grokModelAuthOnlyQuota());
     PROVIDERS.kimi = providerWithQuota(rateLimitedKimiQuota());
     PROVIDERS.zai = providerWithQuota(freshZaiQuota());
@@ -2254,7 +2234,11 @@ describe("default TOON decision blocks", () => {
     );
     PROVIDERS.elevenlabs = providerWithQuota(freshElevenLabsQuota());
     PROVIDERS.devin = providerWithQuota(freshDevinQuota());
-    PROVIDERS.muse = providerWithQuota(emptyFreshQuota("muse", "Muse"));
+    PROVIDERS.muse = providerWithQuota(
+      signedOutQuota("muse", "Muse", "Muse sign-in required", [
+        "muse-keychain",
+      ]),
+    );
     PROVIDERS.higgsfield = providerWithQuota(freshHiggsfieldQuota());
 
     const output = await capture([]);
@@ -2267,9 +2251,7 @@ describe("default TOON decision blocks", () => {
       "agy",
       "alibaba",
       "claude",
-      "codex",
       "commandcode",
-      "copilot",
       "cursor",
       "deepseek",
       "devin",
@@ -2290,7 +2272,7 @@ describe("default TOON decision blocks", () => {
   it("omits only absent providers and counts them in one help line", async () => {
     stubNotSetUpFleet();
     const output = await capture([]);
-    const stayed = ["agy", "claude", "codex", "cursor", "grok", "minimax"];
+    const stayed = ["agy", "claude", "cursor", "grok", "kimi", "minimax"];
 
     expect(namedProviders(output)).toEqual(stayed);
     expect(output).toContain(
@@ -2378,17 +2360,10 @@ describe("default TOON decision blocks", () => {
           ?.notSetUp,
       ).toBe(true);
       expect(
-        report.providers.find((provider) => provider.provider === "copilot")
+        report.providers.find((provider) => provider.provider === "muse")
           ?.notSetUp,
       ).toBe(true);
-      for (const id of [
-        "agy",
-        "claude",
-        "codex",
-        "cursor",
-        "grok",
-        "minimax",
-      ]) {
+      for (const id of ["agy", "claude", "cursor", "grok", "kimi", "minimax"]) {
         expect(
           report.providers.find((provider) => provider.provider === id)
             ?.notSetUp,
@@ -2409,16 +2384,16 @@ describe("default TOON decision blocks", () => {
 
   it("folds an expanded provider only when every lane is absent", async () => {
     stubEveryProvider((id) => notSetUpQuota(id));
-    PROVIDERS.codex = providerWithAccounts([
-      ["openai-codex", notSetUpQuota("codex")],
-      ["openai-codex-work", freshCodexQuota()],
+    PROVIDERS.claude = providerWithAccounts([
+      ["claude-home", notSetUpQuota("claude")],
+      ["claude-work", freshSessionQuota("claude", "Claude")],
     ]);
 
     const output = await capture([]);
 
-    expect(output).toContain("openai-codex");
-    expect(output).toContain("openai-codex-work");
-    expect(namedProviders(output)).toEqual(["codex"]);
+    expect(output).toContain("claude-home");
+    expect(output).toContain("claude-work");
+    expect(namedProviders(output)).toEqual(["claude"]);
     expect(output).toContain(
       `${Object.keys(PROVIDERS).length - 1} providers not set up are omitted; run \`quota-axi --full\` to list them`,
     );
@@ -2428,21 +2403,21 @@ describe("default TOON decision blocks", () => {
     expect(json.schemaVersion).toBe(6);
     expect(json.providers).toHaveLength(Object.keys(PROVIDERS).length + 1);
     const lanes = json.providers.filter(
-      (provider) => provider.provider === "codex",
+      (provider) => provider.provider === "claude",
     );
     expect(lanes.map((lane) => lane.accountKey)).toEqual([
-      "openai-codex",
-      "openai-codex-work",
+      "claude-home",
+      "claude-work",
     ]);
     expect(
-      lanes.find((lane) => lane.accountKey === "openai-codex")?.notSetUp,
+      lanes.find((lane) => lane.accountKey === "claude-home")?.notSetUp,
     ).toBe(true);
     expect(
-      lanes.find((lane) => lane.accountKey === "openai-codex-work")?.notSetUp,
+      lanes.find((lane) => lane.accountKey === "claude-work")?.notSetUp,
     ).toBeUndefined();
     expect(
       json.providers
-        .filter((provider) => provider.provider !== "codex")
+        .filter((provider) => provider.provider !== "claude")
         .every((provider) => provider.notSetUp === true),
     ).toBe(true);
 
@@ -2457,22 +2432,17 @@ describe("default TOON decision blocks", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-15T12:00:00.000Z"));
     stubEveryProvider((id) => notSetUpQuota(id));
-    PROVIDERS.codex = providerWithQuota(freshCodexQuota());
+    PROVIDERS.kimi = providerWithQuota(freshSessionQuota("kimi", "Kimi"));
     PROVIDERS.zai = providerWithQuota(notSetUpQuota("zai"));
 
-    const repeated = await capture([
-      "--provider",
-      "zai",
-      "--provider",
-      "codex",
-    ]);
-    const comma = await capture(["--provider", "zai,codex"]);
+    const repeated = await capture(["--provider", "zai", "--provider", "kimi"]);
+    const comma = await capture(["--provider", "zai,kimi"]);
 
     expect(repeated).toBe(comma);
     expect(repeated).toContain(
       "zai,all,auth_required,zai_credential_unavailable",
     );
-    expect(toonRows(repeated, "quota").map((row) => row[0])).toEqual(["codex"]);
+    expect(toonRows(repeated, "quota").map((row) => row[0])).toEqual(["kimi"]);
     expect(repeated).not.toContain("omitted");
   });
 
@@ -2480,13 +2450,13 @@ describe("default TOON decision blocks", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-15T12:00:00.000Z"));
     stubEveryProvider((id) => notSetUpQuota(id));
-    const codex = await capture(["--provider=codex"]);
-    expect(await capture(["--provider=", "--provider=codex"])).toBe(codex);
-    expect(await capture(["--provider=codex", "--provider="])).toBe(codex);
-    expect(await capture(["--provider=,codex"])).toBe(codex);
+    const kimi = await capture(["--provider=kimi"]);
+    expect(await capture(["--provider=", "--provider=kimi"])).toBe(kimi);
+    expect(await capture(["--provider=kimi", "--provider="])).toBe(kimi);
+    expect(await capture(["--provider=,kimi"])).toBe(kimi);
     expect(
-      parseModelsFlags(["--provider=", "--provider=codex"]).providers,
-    ).toEqual(["codex"]);
+      parseModelsFlags(["--provider=", "--provider=kimi"]).providers,
+    ).toEqual(["kimi"]);
   });
 
   it("retains all providers when every provider occurrence is empty", async () => {
@@ -2556,19 +2526,19 @@ describe("default TOON decision blocks", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-15T12:00:00.000Z"));
     PROVIDERS.claude = providerWithQuota(pacedProvider("claude", 90, 10));
-    PROVIDERS.codex = providerWithQuota(pacedProvider("codex", 20, 80));
+    PROVIDERS.zai = providerWithQuota(pacedProvider("zai", 20, 80));
 
-    const declared = await capture(["--provider", "claude,codex"]);
-    const reversed = await capture(["--provider", "codex,claude"]);
+    const declared = await capture(["--provider", "claude,zai"]);
+    const reversed = await capture(["--provider", "zai,claude"]);
     const priority = (output: string): number[] =>
       toonRows(output, "quota").map((row) => Number(row[3]));
 
     expect(toonRows(declared, "quota").map((row) => row[0])).toEqual([
       "claude",
-      "codex",
+      "zai",
     ]);
     expect(toonRows(reversed, "quota").map((row) => row[0])).toEqual([
-      "codex",
+      "zai",
       "claude",
     ]);
     // Proves the order is declaration order rather than a coincidental sort:
@@ -2600,14 +2570,14 @@ describe("default TOON decision blocks", () => {
       });
 
       if (expanded) {
-        PROVIDERS.codex = providerWithAccounts([
-          ["openai-codex", pacedProvider("codex", 20, 80)],
-          ["openai-codex-work", pacedProvider("codex", 40, 60)],
+        PROVIDERS.claude = providerWithAccounts([
+          ["claude-home", pacedProvider("claude", 20, 80)],
+          ["claude-work", pacedProvider("claude", 40, 60)],
         ]);
       }
       const output = await capture([
         "--provider",
-        expanded ? "commandcode,codex" : "commandcode",
+        expanded ? "commandcode,claude" : "commandcode",
       ]);
 
       expect(
@@ -2644,9 +2614,9 @@ describe("default TOON decision blocks", () => {
       ],
     });
     // Exactly linear burn: the scalar is a real 0, a different claim entirely.
-    PROVIDERS.codex = providerWithQuota(pacedProvider("codex", 50, 50));
+    PROVIDERS.zai = providerWithQuota(pacedProvider("zai", 50, 50));
 
-    const output = await capture(["--provider", "claude,codex"]);
+    const output = await capture(["--provider", "claude,zai"]);
     const rows = toonRows(output, "quota");
 
     expect(rows[0]?.[3]).toBe("unknown");
@@ -2679,9 +2649,9 @@ describe("default TOON decision blocks", () => {
     useTempCache();
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-15T12:00:00.000Z"));
-    PROVIDERS.codex = providerWithQuota(pacedProvider("codex", 50, 50));
+    PROVIDERS.zai = providerWithQuota(pacedProvider("zai", 50, 50));
 
-    const output = await capture(["--provider", "codex"]);
+    const output = await capture(["--provider", "zai"]);
 
     expect(toonRows(output, "quota")[0]?.[4]).toBe("through_reset");
     expect(output).toContain("exhaustion[0]:");
@@ -2726,28 +2696,6 @@ describe("default TOON decision blocks", () => {
     ]);
   });
 
-  it("names a bound conflict in attention[] instead of an exhausted quota[] row", async () => {
-    useTempCache();
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date("2026-09-07T05:27:00.000Z"));
-    PROVIDERS.codex = providerWithQuota(codexBoundConflictQuota());
-
-    const output = await capture(["--provider", "codex"]);
-    const quota = toonRows(output, "quota").map((row) => row[1]);
-
-    expect(quota).toEqual(["all_models"]);
-    expect(toonRows(output, "attention")).toContainEqual([
-      "codex",
-      "model:codex_bengalfox",
-      "bound_conflict",
-      "weekly reads 0 · model:codex_bengalfox:5h + model:codex_bengalfox:7d still report allowance",
-      "none",
-    ]);
-    expect(toonRows(output, "exhaustion").map((row) => row[1])).toEqual([
-      "all_models",
-    ]);
-  });
-
   it("states a positive auth fact for a provider with no quota[] row", async () => {
     useTempCache();
     PROVIDERS.grok = providerWithQuota(grokModelAuthOnlyQuota());
@@ -2783,10 +2731,10 @@ describe("default TOON decision blocks", () => {
 
   it("drops the audit blocks and the duplicate selection block", async () => {
     useTempCache();
-    PROVIDERS.codex = providerWithQuota(freshCodexQuota());
+    PROVIDERS.zai = providerWithQuota(freshZaiQuota());
 
-    const compact = await capture(["--provider", "codex"]);
-    const full = await capture(["--provider", "codex", "--full"]);
+    const compact = await capture(["--provider", "zai"]);
+    const full = await capture(["--provider", "zai", "--full"]);
 
     expect(compact).not.toContain("providers[");
     expect(compact).not.toContain("windows[");
@@ -2806,19 +2754,19 @@ describe("default TOON decision blocks", () => {
     useTempCache();
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-15T12:00:00.000Z"));
-    PROVIDERS.claude = providerWithQuota(pacedProvider("claude", 90, 10));
-    PROVIDERS.codex = providerWithAccounts([
-      ["openai-codex", pacedProvider("codex", 20, 80)],
-      ["openai-codex-work", pacedProvider("codex", 40, 60)],
+    PROVIDERS.zai = providerWithQuota(pacedProvider("zai", 90, 10));
+    PROVIDERS.claude = providerWithAccounts([
+      ["claude-home", pacedProvider("claude", 20, 80)],
+      ["claude-work", pacedProvider("claude", 40, 60)],
     ]);
 
-    const output = await capture(["--provider", "claude,codex"]);
+    const output = await capture(["--provider", "zai,claude"]);
 
     expect(output).toContain("quota[3]{provider,accountKey,");
     expect(toonRows(output, "quota").map((row) => row.slice(0, 2))).toEqual([
-      ["claude", "default"],
-      ["codex", "openai-codex"],
-      ["codex", "openai-codex-work"],
+      ["zai", "default"],
+      ["claude", "claude-home"],
+      ["claude", "claude-work"],
     ]);
     expect(output).not.toContain("accountKeys");
   });
@@ -2827,32 +2775,32 @@ describe("default TOON decision blocks", () => {
     useTempCache();
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-15T12:00:00.000Z"));
-    PROVIDERS.claude = providerWithQuota(pacedProvider("claude", 90, 10));
-    const home = pacedProvider("codex", 20, 80);
-    const work = pacedProvider("codex", 40, 60);
-    PROVIDERS.codex = {
+    PROVIDERS.zai = providerWithQuota(pacedProvider("zai", 90, 10));
+    const home = pacedProvider("claude", 20, 80);
+    const work = pacedProvider("claude", 40, 60);
+    PROVIDERS.claude = {
       ...providerWithAccounts([
-        ["codex-home", home],
-        ["openai-codex-work", work],
+        ["claude-home", home],
+        ["claude-work", work],
       ]),
       async discoverAccounts() {
         return [
           {
-            accountKey: "codex-home",
+            accountKey: "claude-home",
             async fetchQuota() {
-              return { ...home, accountKeys: ["openai-codex"] };
+              return { ...home, accountKeys: ["claude-alt"] };
             },
             async inspectAuth() {
-              return { provider: "codex", sources: [] };
+              return { provider: "claude", sources: [] };
             },
           },
           {
-            accountKey: "openai-codex-work",
+            accountKey: "claude-work",
             async fetchQuota() {
               return work;
             },
             async inspectAuth() {
-              return { provider: "codex", sources: [] };
+              return { provider: "claude", sources: [] };
             },
           },
         ];
@@ -2860,7 +2808,7 @@ describe("default TOON decision blocks", () => {
     };
 
     const json = JSON.parse(
-      await capture(["--provider", "claude,codex", "--json"]),
+      await capture(["--provider", "zai,claude", "--json"]),
     ) as QuotaAxiResponse;
     expect(json.schemaVersion).toBe(6);
     expect(
@@ -2870,25 +2818,25 @@ describe("default TOON decision blocks", () => {
         provider.accountKeys,
       ]),
     ).toEqual([
-      ["claude", "default", ["default"]],
-      ["codex", "codex-home", ["codex-home", "openai-codex"]],
-      ["codex", "openai-codex-work", ["openai-codex-work"]],
+      ["zai", "default", ["default"]],
+      ["claude", "claude-home", ["claude-home", "claude-alt"]],
+      ["claude", "claude-work", ["claude-work"]],
     ]);
 
     const full = JSON.parse(
-      await capture(["--provider", "claude,codex", "--json", "--full"]),
+      await capture(["--provider", "zai,claude", "--json", "--full"]),
     ) as QuotaAxiResponse;
     expect(full.providers.map((provider) => provider.accountKeys)).toEqual([
       ["default"],
-      ["codex-home", "openai-codex"],
-      ["openai-codex-work"],
+      ["claude-home", "claude-alt"],
+      ["claude-work"],
     ]);
 
-    const toon = await capture(["--provider", "claude,codex"]);
+    const toon = await capture(["--provider", "zai,claude"]);
     expect(toon).not.toContain("accountKeys");
 
     const single = JSON.parse(
-      await capture(["--provider", "claude", "--json"]),
+      await capture(["--provider", "zai", "--json"]),
     ) as QuotaAxiResponse;
     expect(single.schemaVersion).toBe(5);
     expect(single.providers[0]?.accountKey).toBeUndefined();
@@ -2951,13 +2899,13 @@ describe("--json tiering", () => {
     useTempCache();
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-07-15T12:00:00.000Z"));
-    PROVIDERS.codex = providerWithQuota(pacedProvider("codex", 40, 60));
+    PROVIDERS.zai = providerWithQuota(pacedProvider("zai", 40, 60));
 
     const lean = JSON.parse(
-      await capture(["--provider", "codex", "--json"]),
+      await capture(["--provider", "zai", "--json"]),
     ) as QuotaAxiResponse;
     const full = JSON.parse(
-      await capture(["--provider", "codex", "--json", "--full"]),
+      await capture(["--provider", "zai", "--json", "--full"]),
     ) as QuotaAxiResponse;
 
     const leanPaths = fieldPaths(lean);
@@ -2986,7 +2934,7 @@ describe("--json tiering", () => {
       "providers[].windows[].startsAt",
       "providers[].windows[].windowSeconds",
     ]);
-    expect(full.providers[0]?.quotaSemantics?.description).toContain("Codex");
+    expect(full.providers[0]?.quotaSemantics?.description).toContain("Z.AI");
   });
 
   it("keeps every eligibility and uncertainty field in the lean tier", async () => {
@@ -3070,9 +3018,7 @@ describe("CLI plumbing via the axi SDK", () => {
 
   it("routes flag-before-auth invocations to auth", async () => {
     PROVIDERS.claude = providerWithAuth("claude", "Claude");
-    PROVIDERS.codex = providerWithAuth("codex", "Codex");
     PROVIDERS.cursor = providerWithAuth("cursor", "Cursor");
-    PROVIDERS.copilot = providerWithAuth("copilot", "GitHub Copilot");
     PROVIDERS.grok = providerWithAuth("grok", "Grok");
     PROVIDERS.kimi = providerWithAuth("kimi", "Kimi");
     PROVIDERS.zai = providerWithAuth("zai", "Z.AI");
@@ -3220,13 +3166,13 @@ describe("terminal height and the machine output paths", () => {
     vi.setSystemTime(new Date("2026-07-15T12:00:00.000Z"));
     useTempCache();
     PROVIDERS.claude = providerWithQuota(staleClaudeQuota());
-    PROVIDERS.codex = providerWithQuota(freshCodexQuota());
+    PROVIDERS.zai = providerWithQuota(freshSessionQuota("zai", "Z.AI"));
   }
 
   for (const argv of [
-    ["--provider", "claude,codex"],
-    ["--provider", "claude,codex", "--json"],
-    ["--provider", "claude,codex", "--tui", "--once"],
+    ["--provider", "claude,zai"],
+    ["--provider", "claude,zai", "--json"],
+    ["--provider", "claude,zai", "--tui", "--once"],
   ]) {
     it(`renders \`${argv.join(" ")}\` identically at every height`, async () => {
       stubFleet();
@@ -3306,10 +3252,10 @@ function stubEveryProvider(
  */
 function stubNotSetUpFleet(): void {
   stubEveryProvider((id) => notSetUpQuota(id));
-  PROVIDERS.codex = providerWithQuota({
+  PROVIDERS.kimi = providerWithQuota({
     ...staleClaudeQuota(),
-    provider: "codex",
-    label: "Codex",
+    provider: "kimi",
+    label: "Kimi",
   });
   PROVIDERS.claude = providerWithQuota({
     ...notSetUpQuota("claude"),
@@ -3372,12 +3318,12 @@ function stubNotSetUpFleet(): void {
     state: { status: "error", stale: false, error: "network down" },
     attempts: [{ source: "web", status: "failed", error: "network down" }],
   });
-  PROVIDERS.copilot = {
+  PROVIDERS.muse = {
     ...providerWithQuota({
-      ...notSetUpQuota("copilot"),
+      ...notSetUpQuota("muse"),
       attempts: [
         {
-          source: "apps-json",
+          source: "muse-keychain",
           status: "skipped",
           error: "credentials_missing",
         },
@@ -3657,13 +3603,13 @@ function fieldPaths(value: unknown, prefix = ""): Set<string> {
  * so pace, runway, and the selection scalar are all well defined.
  */
 function pacedProvider(
-  provider: "claude" | "codex",
+  provider: "claude" | "zai",
   percentUsed: number,
   percentRemaining: number,
 ): ProviderQuota {
   return {
     provider,
-    label: provider === "claude" ? "Claude" : "Codex",
+    label: provider === "claude" ? "Claude" : "Z.AI",
     source: "oauth",
     plan: "pro",
     windows: [
@@ -3757,18 +3703,24 @@ function cursorWithUnfamiliarWindow(): ProviderQuota {
   };
 }
 
-function signedOutCopilotQuota(): ProviderQuota {
+/** A signed-out provider: no reading, and no usable credential to read one with. */
+function signedOutQuota(
+  provider: ProviderQuota["provider"],
+  label: string,
+  error: string,
+  sourcesTried: string[],
+): ProviderQuota {
   return {
-    provider: "copilot",
-    label: "GitHub Copilot",
+    provider,
+    label,
     source: "unavailable",
     windows: [],
     state: {
       status: "auth_required",
       stale: false,
-      error: "GitHub Copilot sign-in required",
+      error,
       authStatus: "unusable",
-      sourcesTried: ["apps-json"],
+      sourcesTried,
     },
   };
 }
@@ -3808,11 +3760,19 @@ function rateLimitedKimiQuota(): ProviderQuota {
   };
 }
 
-function freshCodexQuota(): ProviderQuota {
+/**
+ * One live session window at full headroom with no reset evidence, so the
+ * window's pace, the scope's runway, and the selection scalar all fail closed
+ * while its headroom stays known.
+ */
+function freshSessionQuota(
+  provider: ProviderQuota["provider"],
+  label: string,
+): ProviderQuota {
   return {
-    provider: "codex",
-    label: "Codex",
-    source: "cli-rpc",
+    provider,
+    label,
+    source: "api",
     plan: "pro",
     windows: [
       {
@@ -3827,9 +3787,9 @@ function freshCodexQuota(): ProviderQuota {
       status: "fresh",
       stale: false,
       refreshedAt: "2026-07-06T18:10:00Z",
-      sourcesTried: ["cli-rpc"],
+      sourcesTried: ["api"],
     },
-    attempts: [{ source: "cli-rpc", status: "success" }],
+    attempts: [{ source: "api", status: "success" }],
   };
 }
 
@@ -4050,58 +4010,5 @@ function unavailableAgyQuota(): ProviderQuota {
       error: "Antigravity/agy is not running",
       sourcesTried: ["loopback"],
     },
-  };
-}
-
-/**
- * The 2026-09-07 capture: the Codex account weekly reads zero while the named
- * model's own 5h and 7d meters are visibly drawing down, and a live call to
- * that model succeeded.
- */
-function codexBoundConflictQuota(): ProviderQuota {
-  return {
-    provider: "codex",
-    label: "Codex",
-    source: "cli-rpc",
-    plan: "pro",
-    windows: [
-      {
-        id: "five_hour",
-        label: "session",
-        kind: "session",
-        percentUsed: 8,
-        percentRemaining: 92,
-        startsAt: "2026-09-07T05:27:00.000Z",
-        resetsAt: "2026-09-07T10:27:00.000Z",
-      },
-      {
-        id: "weekly",
-        label: "week",
-        kind: "weekly",
-        percentUsed: 100,
-        percentRemaining: 0,
-        startsAt: "2026-08-31T17:27:00.000Z",
-        resetsAt: "2026-09-07T17:27:00.000Z",
-      },
-      {
-        id: "model:codex_bengalfox:5h",
-        label: "Spark session",
-        kind: "model",
-        percentUsed: 8,
-        percentRemaining: 92,
-        startsAt: "2026-09-07T05:27:00.000Z",
-        resetsAt: "2026-09-07T10:27:00.000Z",
-      },
-      {
-        id: "model:codex_bengalfox:7d",
-        label: "Spark week",
-        kind: "model",
-        percentUsed: 4,
-        percentRemaining: 96,
-        startsAt: "2026-09-07T05:27:00.000Z",
-        resetsAt: "2026-09-14T05:27:00.000Z",
-      },
-    ],
-    state: { status: "fresh", stale: false, sourcesTried: ["cli-rpc"] },
   };
 }

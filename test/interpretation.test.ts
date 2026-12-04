@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { withQuotaSemantics } from "../src/interpretation.js";
-import { renderQuotaToon } from "../src/render.js";
 import {
   SELECTION_SCALAR_KEY,
   type ProviderQuota,
@@ -80,13 +79,13 @@ describe("quota semantics", () => {
   it("keeps every stale provider's effective availability unknown", () => {
     const cases: Array<[ProviderQuota["provider"], QuotaWindow[]]> = [
       ["claude", [window("five_hour", "session", 66)]],
-      ["codex", [window("weekly", "weekly", 38)]],
+      ["alibaba", [window("weekly", "weekly", 38)]],
       ["grok", [window("credits", "credits", 44)]],
       ["kimi", [window("weekly", "weekly", 59)]],
       ["zai", [window("weekly", "weekly", 42)]],
       ["agy", [window("gemini_weekly", "weekly", 98)]],
       ["cursor", [window("included_usage", "monthly", 72)]],
-      ["copilot", [window("premium_interactions", "monthly", 81)]],
+      ["mimo", [window("credits", "credits", 81)]],
       ["commandcode", [window("five_hour", "session", 55)]],
     ];
 
@@ -511,104 +510,21 @@ describe("quota semantics", () => {
     });
   });
 
-  it("applies Codex base windows to named model windows", () => {
+  // A scope's own meter reporting zero is that scope's own exhaustion, never a
+  // conflict with itself, so the verdict stands.
+  it("keeps a Claude model exhausted when its own window is the zero", () => {
     const result = withQuotaSemantics(
-      provider("codex", [
-        window("weekly", "weekly", 38),
-        window("code_review_five_hour", "session", 80),
-        window("code_review_weekly", "weekly", 70),
-        window("model:codex_bengalfox:7d", "model", 99),
-      ]),
-      GENERATED_AT,
-    );
-
-    expect(result.quotaSemantics?.effectiveAvailability).toContainEqual(
-      expect.objectContaining({
-        scope: "code_review",
-        status: "known",
-        effectivePercentRemaining: 70,
-        boundedBy: ["code_review_five_hour", "code_review_weekly"],
-        limitingWindowIds: ["code_review_weekly"],
-      }),
-    );
-    expect(result.quotaSemantics?.effectiveAvailability).toContainEqual(
-      expect.objectContaining({
-        scope: "model:codex_bengalfox",
-        status: "known",
-        effectivePercentRemaining: 38,
-        boundedBy: ["weekly", "model:codex_bengalfox:7d"],
-        limitingWindowIds: ["weekly"],
-      }),
-    );
-  });
-
-  it("reports a Codex bound conflict instead of exhaustion when a zeroed base window contradicts live model windows", () => {
-    const result = withQuotaSemantics(
-      provider("codex", [
+      provider("claude", [
         window("five_hour", "session", 92, {
-          startsAt: GENERATED_AT,
-          resetsAt: offsetFromGeneratedAt(5 * 60 * 60),
-        }),
-        window("weekly", "weekly", 0, {
-          startsAt: offsetFromGeneratedAt(-4 * 24 * 60 * 60),
-          resetsAt: offsetFromGeneratedAt(3 * 24 * 60 * 60),
-        }),
-        window("model:codex_bengalfox:5h", "model", 92, {
-          startsAt: GENERATED_AT,
-          resetsAt: offsetFromGeneratedAt(5 * 60 * 60),
-        }),
-        window("model:codex_bengalfox:7d", "model", 96, {
-          startsAt: GENERATED_AT,
-          resetsAt: offsetFromGeneratedAt(7 * 24 * 60 * 60),
-        }),
-      ]),
-      GENERATED_AT,
-    );
-
-    const availability = result.quotaSemantics?.effectiveAvailability ?? [];
-    const model = availability.find(
-      (scope) => scope.scope === "model:codex_bengalfox",
-    );
-
-    expect(model).toMatchObject({
-      status: "unknown",
-      boundedBy: [
-        "five_hour",
-        "weekly",
-        "model:codex_bengalfox:5h",
-        "model:codex_bengalfox:7d",
-      ],
-      boundConflict: {
-        exhaustedWindowIds: ["weekly"],
-        liveWindowIds: ["model:codex_bengalfox:5h", "model:codex_bengalfox:7d"],
-      },
-    });
-    expect(model?.effectivePercentRemaining).toBeUndefined();
-    expect(model?.runway?.status).toBe("unknown");
-    expect(model?.selection?.status).toBe("unknown");
-
-    // The account's own meter really is exhausted, and still says so.
-    expect(availability).toContainEqual(
-      expect.objectContaining({
-        scope: "all_models",
-        status: "known",
-        effectivePercentRemaining: 0,
-        runway: expect.objectContaining({
-          status: "exhausted_now",
-          limitingWindowId: "weekly",
-        }),
-      }),
-    );
-  });
-
-  it("keeps a Codex model exhausted when its own window is the zero", () => {
-    const result = withQuotaSemantics(
-      provider("codex", [
-        window("weekly", "weekly", 0, { resetsAt: weeklyResetsAt(0.5) }),
-        window("model:codex_bengalfox:5h", "model", 92, {
+          windowSeconds: 18_000,
           resetsAt: offsetFromGeneratedAt(9_000),
         }),
-        window("model:codex_bengalfox:7d", "model", 0, {
+        window("seven_day", "weekly", 50, {
+          windowSeconds: WEEK_SECONDS,
+          resetsAt: weeklyResetsAt(0.5),
+        }),
+        window("model:fable", "model", 0, {
+          windowSeconds: WEEK_SECONDS,
           resetsAt: weeklyResetsAt(0.5),
         }),
       ]),
@@ -616,141 +532,18 @@ describe("quota semantics", () => {
     );
 
     const model = result.quotaSemantics?.effectiveAvailability.find(
-      (scope) => scope.scope === "model:codex_bengalfox",
+      (scope) => scope.scope === "model:fable",
     );
 
     expect(model).toMatchObject({
       status: "known",
       effectivePercentRemaining: 0,
-      runway: expect.objectContaining({ status: "exhausted_now" }),
+      runway: expect.objectContaining({
+        status: "exhausted_now",
+        limitingWindowId: "model:fable",
+      }),
     });
     expect(model?.boundConflict).toBeUndefined();
-  });
-
-  it("reports a Codex Business spend-control cap as a known all_models scope", () => {
-    const result = withQuotaSemantics(
-      provider("codex", [
-        window("spend_control", "credits", 99.85, {
-          resetsAt: "2026-11-01T00:00:00.000Z",
-          limitCredits: 72000,
-          usedCredits: 109.38,
-          remainingCredits: 71890.62,
-          creditUnit: "credit",
-        }),
-      ]),
-      GENERATED_AT,
-    );
-
-    expect(result.quotaSemantics?.status).toBe("known");
-    expect(result.quotaSemantics?.effectiveAvailability).toContainEqual(
-      expect.objectContaining({
-        scope: "all_models",
-        status: "known",
-        effectivePercentRemaining: 99.85,
-        boundedBy: ["spend_control"],
-        limitingWindowIds: ["spend_control"],
-      }),
-    );
-    expect(
-      renderQuotaToon(
-        { generatedAt: GENERATED_AT, schemaVersion: 5, providers: [result] },
-        "quota-axi",
-        false,
-      ),
-    ).toContain("codex,all_models,99.85,");
-  });
-
-  it("marks a Codex Business spend-control cap exhausted when reached is true", () => {
-    const result = withQuotaSemantics(
-      provider("codex", [
-        window("spend_control", "credits", 0, {
-          resetsAt: "2026-11-01T00:00:00.000Z",
-          limitCredits: 72000,
-          usedCredits: 72000,
-          remainingCredits: 0,
-          creditUnit: "credit",
-        }),
-      ]),
-      GENERATED_AT,
-    );
-
-    expect(result.quotaSemantics?.effectiveAvailability).toContainEqual(
-      expect.objectContaining({
-        scope: "all_models",
-        status: "known",
-        effectivePercentRemaining: 0,
-      }),
-    );
-    expect(
-      renderQuotaToon(
-        { generatedAt: GENERATED_AT, schemaVersion: 5, providers: [result] },
-        "quota-axi",
-        false,
-      ),
-    ).toContain("exhaustion[1]");
-  });
-
-  it.each([99, 10, 0])(
-    "keeps included Codex headroom independent of a cap at %s%%",
-    (creditRemaining) => {
-      const result = withQuotaSemantics(
-        provider("codex", [
-          window("five_hour", "session", 80, {
-            resetsAt: offsetFromGeneratedAt(9_000),
-          }),
-          window("spend_control", "credits", creditRemaining, {
-            resetsAt: "2026-11-01T00:00:00.000Z",
-          }),
-        ]),
-        GENERATED_AT,
-      );
-
-      expect(result.quotaSemantics?.status).toBe("known");
-      const all = result.quotaSemantics?.effectiveAvailability.find(
-        (s) => s.scope === "all_models",
-      );
-      expect(all).toMatchObject({
-        status: "known",
-        effectivePercentRemaining: 80,
-        boundedBy: ["five_hour"],
-        limitingWindowIds: ["five_hour"],
-      });
-      expect(result.windows.map(({ id }) => id)).toEqual([
-        "five_hour",
-        "spend_control",
-      ]);
-      const report = renderQuotaToon(
-        { generatedAt: GENERATED_AT, schemaVersion: 5, providers: [result] },
-        "quota-axi",
-        false,
-      );
-      expect(report).toContain("codex,all_models,80,");
-      expect(report).toContain("exhaustion[0]:");
-    },
-  );
-
-  it("does not inherit a reached credit cap into named or code-review limits", () => {
-    const result = withQuotaSemantics(
-      provider("codex", [
-        window("model:preview:5h", "model", 60),
-        window("code_review_weekly", "weekly", 70),
-        window("spend_control", "credits", 0),
-      ]),
-      GENERATED_AT,
-    );
-    expect(result.quotaSemantics?.status).toBe("known");
-    expect(result.quotaSemantics?.effectiveAvailability).toMatchObject([
-      {
-        scope: "code_review",
-        effectivePercentRemaining: 70,
-        boundedBy: ["code_review_weekly"],
-      },
-      {
-        scope: "model:preview",
-        effectivePercentRemaining: 60,
-        boundedBy: ["model:preview:5h"],
-      },
-    ]);
   });
 
   // The bound conflict is opted into per provider. Claude's account 5h/7d bound
@@ -792,10 +585,10 @@ describe("quota semantics", () => {
     expect(model?.boundConflict).toBeUndefined();
   });
 
-  it("marks unfamiliar Codex windows partial instead of ignoring them", () => {
+  it("marks unfamiliar Claude windows partial instead of ignoring them", () => {
     const result = withQuotaSemantics(
-      provider("codex", [
-        window("weekly", "weekly", 38),
+      provider("claude", [
+        window("five_hour", "session", 38),
         window("future_monthly", "monthly", 10),
       ]),
       GENERATED_AT,
@@ -1078,14 +871,14 @@ describe("quota semantics", () => {
   });
 
   it("labels unknown and unfamiliar relationships instead of inventing an answer", () => {
-    const copilot = withQuotaSemantics(
-      provider("copilot", [window("premium_interactions", "monthly", 100)]),
+    const mimo = withQuotaSemantics(
+      provider("mimo", [window("plan_usage", "monthly", 100)]),
       GENERATED_AT,
     );
-    expect(copilot.quotaSemantics).toMatchObject({
+    expect(mimo.quotaSemantics).toMatchObject({
       status: "unknown",
       effectiveAvailability: [],
-      unresolvedWindowIds: ["premium_interactions"],
+      unresolvedWindowIds: ["plan_usage"],
     });
 
     const agy = withQuotaSemantics(
@@ -1462,7 +1255,7 @@ describe("per-scope selection signal", () => {
   }
 
   // Claude is under-consuming both account windows; Cursor is tracking its
-  // billing cycle almost exactly; Codex is nearly empty and well ahead of pace.
+  // billing cycle almost exactly; Kimi is nearly empty and well ahead of pace.
   const claude = provider("claude", [
     window("five_hour", "session", 90, {
       windowSeconds: FIVE_HOURS_SECONDS,
@@ -1483,7 +1276,7 @@ describe("per-scope selection signal", () => {
       resetsAt: after(10 * DAY_SECONDS),
     }),
   ]);
-  const codex = provider("codex", [
+  const kimi = provider("kimi", [
     window("five_hour", "session", 5, {
       windowSeconds: FIVE_HOURS_SECONDS,
       resetsAt: after(4 * HOUR_SECONDS),
@@ -1516,11 +1309,11 @@ describe("per-scope selection signal", () => {
   });
 
   it("scores a near-empty provider that is ahead of pace negative", () => {
-    const codexAllModels = scopes(codex).get("all_models");
+    const kimiAllModels = scopes(kimi).get("all_models");
 
-    expect(codexAllModels).toBeCloseTo(-6.14, 2);
-    expect(codexAllModels!).toBeLessThan(0);
-    expect(codexAllModels!).toBeLessThan(scopes(cursor).get("all_models")!);
+    expect(kimiAllModels).toBeCloseTo(-6.14, 2);
+    expect(kimiAllModels!).toBeLessThan(0);
+    expect(kimiAllModels!).toBeLessThan(scopes(cursor).get("all_models")!);
   });
 
   it("keeps every stale scope's selection unknown with its bounds named", () => {

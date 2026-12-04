@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -24,9 +23,10 @@ afterEach(() => {
 });
 
 /**
- * Runs the built CLI against a fake Codex app-server with a frozen clock, so
- * two runs that differ only in the user config file can be compared byte for
- * byte. `config` is that file's contents; left out, no file exists.
+ * Runs the built CLI against a stubbed Devin `GetUserStatus` response with a
+ * frozen clock, so two runs that differ only in the user config file can be
+ * compared byte for byte. `config` is that file's contents; left out, no file
+ * exists.
  */
 function builtCli(): {
   run: (
@@ -55,45 +55,39 @@ class FixedDate extends RealDate {
 globalThis.Date = FixedDate;
 `,
   );
-  const codex = join(root, "codex-fixture");
+  // One weekly included-quota window at 30% used, resetting in two days. No
+  // request reaches a vendor: anything but the user-status read throws, so a
+  // run that asks for something else fails instead of reading a live key.
+  const quota = join(root, "devin-user-status.mjs");
   const resetsAt = Math.floor(FIXED_NOW / 1000) + 2 * 86_400;
   writeFileSync(
-    codex,
-    `#!${process.execPath}
-let buffer = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  const lines = buffer.split(/\\r?\\n/);
-  buffer = lines.pop() ?? "";
-  for (const line of lines) {
-    if (!line.trim()) continue;
-    const request = JSON.parse(line);
-    let result = {};
-    if (request.method === "account/read") {
-      result = {
-        account: { type: "chatgpt", email: "cli@example.invalid", planType: "plus" },
-        requiresOpenaiAuth: true
-      };
-    }
-    if (request.method === "account/rateLimits/read") {
-      result = {
-        rateLimits: {
-          limitId: "codex",
-          limitName: null,
-          primary: { usedPercent: 30, windowDurationMins: 10080, resetsAt: ${resetsAt} },
-          secondary: null
-        },
-        rateLimitsByLimitId: {}
-      };
-    }
-    process.stdout.write(JSON.stringify({ id: request.id, result }) + "\\n");
+    quota,
+    `globalThis.fetch = async (input, init) => {
+  const url = String(input);
+  if (
+    !url.includes("/exa.seat_management_pb.SeatManagementService/GetUserStatus") ||
+    init?.method !== "POST"
+  ) {
+    throw new Error(\`unexpected request: \${init?.method ?? "GET"} \${url}\`);
   }
-});
-`,
-    { mode: 0o700 },
+  return new Response(
+    JSON.stringify({
+      planInfo: {
+        billingStrategy: "BILLING_STRATEGY_QUOTA",
+        hideDailyQuota: true,
+      },
+      userStatus: {
+        planStatus: {
+          weeklyQuotaRemainingPercent: 70,
+          weeklyQuotaResetAtUnix: ${resetsAt},
+        },
+      },
+    }),
+    { status: 200, headers: { "content-type": "application/json" } },
   );
-  chmodSync(codex, 0o700);
+};
+`,
+  );
 
   let runs = 0;
   return {
@@ -115,9 +109,11 @@ process.stdin.on("data", (chunk) => {
         [
           "--import",
           pathToFileURL(clock).href,
+          "--import",
+          pathToFileURL(quota).href,
           BUILT_CLI_ENTRYPOINT,
           "--provider",
-          "codex",
+          "devin",
           ...flags,
         ],
         {
@@ -127,7 +123,7 @@ process.stdin.on("data", (chunk) => {
             HOME: home,
             XDG_CACHE_HOME: cacheHome,
             XDG_CONFIG_HOME: configHome,
-            QUOTA_AXI_CODEX_BINARY: codex,
+            WINDSURF_API_KEY: "synthetic-devin-key-731",
             PATH: process.env.PATH ?? "",
             TZ: "UTC",
           },
@@ -162,7 +158,7 @@ describe("--tui direction preference and agent output", () => {
     for (const flags of [[], ["--full"], ["--json"], ["--json", "--full"]]) {
       const baseline = cli.run(flags);
       expect(baseline.status, baseline.stderr).toBe(0);
-      expect(baseline.stdout).toContain("codex");
+      expect(baseline.stdout).toContain("devin");
       expect(baseline.cache).not.toBe("");
       // `used` flips the TUI; no config file, `remaining`, and an ignored
       // value keep it. None of them may reach an agent-facing surface.
@@ -181,7 +177,9 @@ describe("--tui direction preference and agent output", () => {
     const used = cli.run(["--tui", "--once"], USED);
     expect(remaining.status, remaining.stderr).toBe(0);
     expect(used.status, used.stderr).toBe(0);
-    expect(remaining.stdout).toMatch(/│ {3}70% week +on pace ✓/);
+    expect(remaining.stdout).toMatch(
+      /│ {3}70% week · included quota +on pace ✓/,
+    );
     expect(remaining.stdout).toMatch(/│ {3}week +[━╸┃─]+ +70% +2d 0h/);
     expect(used.stdout).toMatch(/│ {3}30% used · week +on pace ✓/);
     expect(used.stdout).toMatch(/│ {3}week +[━╸┃─]+ +30% +2d 0h/);

@@ -7,8 +7,8 @@ import type { SourceAttempt } from "../types.js";
  *
  * quota-axi never mints or rotates an OAuth credential itself, and never
  * performs a refresh-token exchange over HTTP. The reason is empirical: the
- * refresh tokens behind these stores rotate on use. Refreshing `~/.codex/auth.json`
- * out of band was observed to replace both the access token and the refresh
+ * refresh tokens behind these stores rotate on use. Refreshing a vendor's own
+ * OAuth store out of band was observed to replace both the access token and the refresh
  * token, which would leave the vendor's own copy holding a spent refresh token
  * and force the user to sign in again. A quota reader must never be able to
  * sign a user out of the harness it is measuring.

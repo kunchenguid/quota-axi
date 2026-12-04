@@ -11,6 +11,7 @@ import { quotaJsonReport, renderQuotaToon } from "../../src/render.js";
 import { renderQuotaTui } from "../../src/tui.js";
 import type {
   ProviderAdapter,
+  ProviderId,
   ProviderOptions,
   ProviderQuota,
   ProviderSource,
@@ -221,42 +222,42 @@ describe("verified subscription coalescing", () => {
   it("serves a coalesced subscription once when every route falls back to cache", async () => {
     writeCachedProviders([
       {
-        ...live("acct-a", 20, "oauth", undefined, undefined, "codex"),
-        accountKey: "codex-home",
+        ...live("acct-a", 20, "oauth", undefined, undefined, "cursor"),
+        accountKey: "cursor-home",
       },
       {
-        ...live("acct-a", 20, "cli", undefined, undefined, "codex"),
-        accountKey: "openai-codex-work",
+        ...live("acct-a", 20, "cli", undefined, undefined, "cursor"),
+        accountKey: "cursor-work",
       },
       {
-        ...live("acct-b", 80, "api", undefined, undefined, "codex"),
-        accountKey: "openai-codex-other",
+        ...live("acct-b", 80, "api", undefined, undefined, "cursor"),
+        accountKey: "cursor-other",
       },
     ]);
-    const keys = ["codex-home", "openai-codex-work", "openai-codex-other"];
+    const keys = ["cursor-home", "cursor-work", "cursor-other"];
 
     const coalesced = await fetchAccountQuotas(
       laneAdapter(keys, (key) =>
         live(
-          key === "openai-codex-other" ? "acct-b" : "acct-a",
-          key === "openai-codex-other" ? 80 : 25,
+          key === "cursor-other" ? "acct-b" : "acct-a",
+          key === "cursor-other" ? 80 : 25,
           "oauth",
           undefined,
           undefined,
-          "codex",
+          "cursor",
         ),
       ),
       OPTIONS,
     );
     writeCachedProviders(coalesced);
     expect(summarize(coalesced)).toEqual([
-      ["codex-home", "acct-a", "fresh", 25],
-      ["openai-codex-other", "acct-b", "fresh", 80],
+      ["cursor-home", "acct-a", "fresh", 25],
+      ["cursor-other", "acct-b", "fresh", 80],
     ]);
 
     const outage = await fetchAccountQuotas(
       laneAdapter(keys, (key) => {
-        const cached = readCachedProvider("codex", key);
+        const cached = readCachedProvider("cursor", key);
         return cached
           ? staleFromCache(cached, "fetch failed", ["oauth", "cache"], [])
           : failed(key);
@@ -273,32 +274,32 @@ describe("verified subscription coalescing", () => {
           report.windows[0]?.percentUsed,
         ]),
     ).toEqual([
-      ["codex-home", "stale", 25],
-      ["openai-codex-other", "stale", 80],
+      ["cursor-home", "stale", 25],
+      ["cursor-other", "stale", 80],
     ]);
   });
 
   it("stores the superseded lane's snapshot only in the cache write that saves the winner", async () => {
     writeCachedProviders([
       {
-        ...live("acct-a", 20, "oauth", undefined, undefined, "codex"),
-        accountKey: "codex-home",
+        ...live("acct-a", 20, "oauth", undefined, undefined, "cursor"),
+        accountKey: "cursor-home",
       },
       {
-        ...live("acct-a", 20, "cli", undefined, undefined, "codex"),
-        accountKey: "openai-codex-work",
+        ...live("acct-a", 20, "cli", undefined, undefined, "cursor"),
+        accountKey: "cursor-work",
       },
     ]);
     const coalesced = await fetchAccountQuotas(
-      laneAdapter(["codex-home", "openai-codex-work"], () =>
-        live("acct-a", 25, "oauth", undefined, undefined, "codex"),
+      laneAdapter(["cursor-home", "cursor-work"], () =>
+        live("acct-a", 25, "oauth", undefined, undefined, "cursor"),
       ),
       OPTIONS,
     );
     expect(summarize(coalesced)).toEqual([
-      ["codex-home", "acct-a", "fresh", 25],
+      ["cursor-home", "acct-a", "fresh", 25],
     ]);
-    expect(readCachedProvider("codex", "openai-codex-work")).toBeDefined();
+    expect(readCachedProvider("cursor", "cursor-work")).toBeDefined();
 
     const published = annotateQuotaAdvice({
       generatedAt: GENERATED_AT,
@@ -312,40 +313,38 @@ describe("verified subscription coalescing", () => {
     mkdirSync(blockedTemp);
     expect(() => writeCachedProviders(published)).toThrow();
     expect(
-      readCachedProvider("codex", "openai-codex-work")?.windows[0]?.percentUsed,
+      readCachedProvider("cursor", "cursor-work")?.windows[0]?.percentUsed,
     ).toBe(20);
     expect(
-      readCachedProvider("codex", "codex-home")?.windows[0]?.percentUsed,
+      readCachedProvider("cursor", "cursor-home")?.windows[0]?.percentUsed,
     ).toBe(20);
 
     rmSync(blockedTemp, { recursive: true });
     writeCachedProviders(published);
     expect(
-      readCachedProvider("codex", "openai-codex-work")?.windows[0]?.percentUsed,
+      readCachedProvider("cursor", "cursor-work")?.windows[0]?.percentUsed,
     ).toBe(25);
     expect(
-      readCachedProvider("codex", "codex-home")?.windows[0]?.percentUsed,
+      readCachedProvider("cursor", "cursor-home")?.windows[0]?.percentUsed,
     ).toBe(25);
   });
 
   it("keeps one card when the superseded route fails on the next run", async () => {
-    const keys = ["openai-codex", "openai-codex-2"];
+    const keys = ["cursor", "cursor-2"];
     const coalesced = await fetchAccountQuotas(
       laneAdapter(keys, () =>
-        live("acct-a", 25, "oauth", undefined, undefined, "codex"),
+        live("acct-a", 25, "oauth", undefined, undefined, "cursor"),
       ),
       OPTIONS,
     );
-    expect(summarize(coalesced)).toEqual([
-      ["openai-codex", "acct-a", "fresh", 25],
-    ]);
+    expect(summarize(coalesced)).toEqual([["cursor", "acct-a", "fresh", 25]]);
     writeCachedProviders(coalesced);
 
     const loserFails = await fetchAccountQuotas(
       laneAdapter(keys, (key) => {
-        if (key === "openai-codex")
-          return live("acct-a", 30, "oauth", undefined, undefined, "codex");
-        const cached = readCachedProvider("codex", key);
+        if (key === "cursor")
+          return live("acct-a", 30, "oauth", undefined, undefined, "cursor");
+        const cached = readCachedProvider("cursor", key);
         return cached
           ? staleFromCache(cached, "fetch failed", ["oauth", "cache"], [])
           : failed(key);
@@ -353,26 +352,24 @@ describe("verified subscription coalescing", () => {
       OPTIONS,
     );
 
-    expect(summarize(loserFails)).toEqual([
-      ["openai-codex", "acct-a", "fresh", 30],
-    ]);
+    expect(summarize(loserFails)).toEqual([["cursor", "acct-a", "fresh", 30]]);
   });
 
   it("recognises a stale lane as the same subscription as a fresh sibling after a prior coalesce", async () => {
-    const keys = ["openai-codex", "openai-codex-2", "openai-codex-other"];
+    const keys = ["cursor", "cursor-2", "cursor-other"];
     const accountFor = (key: string) =>
-      key === "openai-codex-other" ? "acct-b" : "acct-a";
+      key === "cursor-other" ? "acct-b" : "acct-a";
 
     const coalesced = await fetchAccountQuotas(
       laneAdapter(keys, (key) =>
         refreshedAt(
           live(
             accountFor(key),
-            key === "openai-codex-other" ? 80 : 25,
+            key === "cursor-other" ? 80 : 25,
             "oauth",
             undefined,
             undefined,
-            "codex",
+            "cursor",
           ),
           STALE_EARLIER,
         ),
@@ -381,8 +378,8 @@ describe("verified subscription coalescing", () => {
     );
     writeCachedProviders(coalesced);
     expect(summarize(coalesced)).toEqual([
-      ["openai-codex", "acct-a", "fresh", 25],
-      ["openai-codex-other", "acct-b", "fresh", 80],
+      ["cursor", "acct-a", "fresh", 25],
+      ["cursor-other", "acct-b", "fresh", 80],
     ]);
     const cacheFile = readFileSync(
       join(cacheHome, "quota-axi", "quotas.json"),
@@ -393,12 +390,12 @@ describe("verified subscription coalescing", () => {
 
     const partialOutage = await fetchAccountQuotas(
       laneAdapter(keys, (key) => {
-        if (key === "openai-codex-2")
+        if (key === "cursor-2")
           return refreshedAt(
-            live("acct-a", 30, "oauth", undefined, undefined, "codex"),
+            live("acct-a", 30, "oauth", undefined, undefined, "cursor"),
             STALE_MIDDLE,
           );
-        const cached = readCachedProvider("codex", key);
+        const cached = readCachedProvider("cursor", key);
         return cached
           ? staleFromCache(cached, "fetch failed", ["oauth", "cache"], [])
           : failed(key);
@@ -413,20 +410,20 @@ describe("verified subscription coalescing", () => {
         report.windows[0]?.percentUsed,
       ]),
     ).toEqual([
-      ["openai-codex-2", "fresh", 30],
-      ["openai-codex-other", "stale", 80],
+      ["cursor-2", "fresh", 30],
+      ["cursor-other", "stale", 80],
     ]);
     expect(JSON.stringify(partialOutage)).not.toContain("subscription");
     writeCachedProviders(partialOutage);
 
     const continuedOutage = await fetchAccountQuotas(
       laneAdapter(keys, (key) => {
-        if (key === "openai-codex-2")
+        if (key === "cursor-2")
           return refreshedAt(
-            live("acct-a", 35, "oauth", undefined, undefined, "codex"),
+            live("acct-a", 35, "oauth", undefined, undefined, "cursor"),
             STALE_LATER,
           );
-        const cached = readCachedProvider("codex", key);
+        const cached = readCachedProvider("cursor", key);
         return cached
           ? staleFromCache(cached, "fetch failed", ["oauth", "cache"], [])
           : failed(key);
@@ -441,14 +438,14 @@ describe("verified subscription coalescing", () => {
         report.windows[0]?.percentUsed,
       ]),
     ).toEqual([
-      ["openai-codex-2", "fresh", 35],
-      ["openai-codex-other", "stale", 80],
+      ["cursor-2", "fresh", 35],
+      ["cursor-other", "stale", 80],
     ]);
     writeCachedProviders(continuedOutage);
 
     const fullOutage = await fetchAccountQuotas(
       laneAdapter(keys, (key) => {
-        const cached = readCachedProvider("codex", key);
+        const cached = readCachedProvider("cursor", key);
         return cached
           ? staleFromCache(cached, "fetch failed", ["oauth", "cache"], [])
           : failed(key);
@@ -464,29 +461,29 @@ describe("verified subscription coalescing", () => {
         report.state.refreshedAt,
       ]),
     ).toEqual([
-      ["openai-codex-2", "stale", 35, STALE_LATER],
-      ["openai-codex-other", "stale", 80, STALE_EARLIER],
+      ["cursor-2", "stale", 35, STALE_LATER],
+      ["cursor-other", "stale", 80, STALE_EARLIER],
     ]);
   });
 
   it("keeps the superseded lane's snapshot when no coalesced reading is fresh", async () => {
     writeCachedProviders([
       {
-        ...live("acct-a", 20, "cli", undefined, undefined, "codex"),
-        accountKey: "openai-codex-work",
+        ...live("acct-a", 20, "cli", undefined, undefined, "cursor"),
+        accountKey: "cursor-work",
       },
     ]);
 
     await fetchAccountQuotas(
-      laneAdapter(["codex-home", "openai-codex-work"], () => ({
+      laneAdapter(["cursor-home", "cursor-work"], () => ({
         ...rejected("acct-a", "oauth"),
-        provider: "codex",
-        label: "Codex",
+        provider: "cursor",
+        label: "Cursor",
       })),
       OPTIONS,
     );
 
-    expect(readCachedProvider("codex", "openai-codex-work")).toBeDefined();
+    expect(readCachedProvider("cursor", "cursor-work")).toBeDefined();
   });
 
   it("publishes the same coalesced lanes to JSON, TOON, and the TUI", async () => {
@@ -578,8 +575,8 @@ function laneAdapter(
   read: (accountKey: string) => ProviderQuota,
 ): ProviderAdapter {
   return {
-    id: "codex",
-    label: "Codex",
+    id: "cursor",
+    label: "Cursor",
     async discoverAccounts() {
       return keys.map((accountKey) => ({
         accountKey,
@@ -587,7 +584,7 @@ function laneAdapter(
           return read(accountKey);
         },
         async inspectAuth() {
-          return { provider: "codex", sources: [] };
+          return { provider: "cursor", sources: [] };
         },
       }));
     },
@@ -595,15 +592,15 @@ function laneAdapter(
       throw new Error("single-lane fetchQuota should not run when lanes exist");
     },
     async inspectAuth() {
-      return { provider: "codex", sources: [] };
+      return { provider: "cursor", sources: [] };
     },
   };
 }
 
 function failed(accountKey: string): ProviderQuota {
   return {
-    provider: "codex",
-    label: "Codex",
+    provider: "cursor",
+    label: "Cursor",
     source: "oauth",
     accountKey,
     windows: [],
@@ -622,11 +619,11 @@ function live(
   source: ProviderSource,
   email?: string,
   identityStatus?: "verified" | "unverified",
-  provider: "claude" | "codex" = "claude",
+  provider: ProviderId = "claude",
 ): ProviderQuota {
   return {
     provider,
-    label: provider === "codex" ? "Codex" : "Claude",
+    label: provider === "cursor" ? "Cursor" : "Claude",
     source,
     account: {
       ...(accountId !== undefined ? { accountId } : {}),

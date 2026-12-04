@@ -9,9 +9,7 @@ import type {
 } from "../src/types.js";
 
 const originalClaude = PROVIDERS.claude;
-const originalCodex = PROVIDERS.codex;
 const originalCursor = PROVIDERS.cursor;
-const originalCopilot = PROVIDERS.copilot;
 const originalGrok = PROVIDERS.grok;
 const originalKimi = PROVIDERS.kimi;
 const originalMinimax = PROVIDERS.minimax;
@@ -19,9 +17,7 @@ const originalMimo = PROVIDERS.mimo;
 
 afterEach(() => {
   PROVIDERS.claude = originalClaude;
-  PROVIDERS.codex = originalCodex;
   PROVIDERS.cursor = originalCursor;
-  PROVIDERS.copilot = originalCopilot;
   PROVIDERS.grok = originalGrok;
   PROVIDERS.kimi = originalKimi;
   PROVIDERS.minimax = originalMinimax;
@@ -147,22 +143,9 @@ describe("models command", () => {
     expect(json.unmatchedWindowIds).toEqual(["claude/model:unmapped"]);
   });
 
-  it("validates Codex homes when Claude swap is enabled", async () => {
-    vi.stubEnv("QUOTA_AXI_CLAUDE_SWAP", "1");
-    vi.stubEnv("QUOTA_AXI_CODEX_HOMES", "relative-home");
-
-    const output = await capture(["models", "--provider", "codex"]);
-
-    expect(output).toContain("error:");
-    expect(output).toContain("QUOTA_AXI_CODEX_HOMES entry");
-    expect(output).toContain("is not an absolute path");
-    expect(process.exitCode).toBe(2);
-  });
-
   it("fails when every catalog provider fails and rejects non-catalog scopes", async () => {
     for (const provider of [
       "claude",
-      "codex",
       "grok",
       "kimi",
       "minimax",
@@ -179,7 +162,7 @@ describe("models command", () => {
     });
 
     const json = JSON.parse(await capture(["models", "--json"]));
-    expect(json.models).toHaveLength(17);
+    expect(json.models).toHaveLength(16);
     expect(process.exitCode).toBe(1);
 
     process.exitCode = undefined;

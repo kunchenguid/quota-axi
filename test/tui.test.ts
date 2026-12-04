@@ -15,8 +15,8 @@ import { redactedResponse } from "../src/render.js";
 import { PROVIDER_IDS } from "../src/types.js";
 import type { ProviderQuota, QuotaAxiResponse } from "../src/types.js";
 import {
+  alibabaProvider,
   claudeProvider,
-  codexProvider,
   fixtureResponse,
   GENERATED_AT,
   signedOutProvider,
@@ -94,7 +94,7 @@ describe("renderQuotaTui structure", () => {
     const lines = render();
     const title = findLine(lines, "● claude");
     expect(title).toMatch(
-      /^╭─ ● claude ─+ max · oauth ─╮ {2}╭─ ● codex ─+ pro · oauth ─╮$/,
+      /^╭─ ● claude ─+ max · oauth ─╮ {2}╭─ ● alibaba ─+ pro · cli ─╮$/,
     );
     expect(title).toHaveLength(100);
     const grokTitle = findLine(lines, "● grok");
@@ -124,7 +124,7 @@ describe("renderQuotaTui structure", () => {
   it("names the binding window on the headline instead of the model scope", () => {
     const lines = render();
     // The headline percent is the minimum across bounded windows, so it always
-    // equals one named window: claude/codex are bound by their week window and
+    // equals one named window: claude/alibaba are bound by their week window and
     // grok by credits, and the label has to follow that per provider.
     expect(findCardLine(lines, 0, "72% week")).toBeDefined();
     expect(findCardLine(lines, 1, "5% week")).toBeDefined();
@@ -400,16 +400,16 @@ describe("renderQuotaTui structure", () => {
     const claudeWeek = findCardLine(lines, 0, "│   week");
     expect(claudeWeek).toContain(" 72%");
     expect(claudeWeek).toContain("4d 21h");
-    const codexWeek = findCardLine(lines, 1, "│   week");
-    expect(codexWeek).toContain("  5%");
-    expect(codexWeek).toContain("1d 4h");
+    const alibabaWeek = findCardLine(lines, 1, "│   week");
+    expect(alibabaWeek).toContain("  5%");
+    expect(alibabaWeek).toContain("1d 4h");
     expect(lines.join("\n")).not.toContain("×");
   });
 
   it("shortens window labels into the 8-char column", () => {
     const lines = render();
     expect(findLine(lines, "fable   ")).toContain(" 85%");
-    findLine(lines, "spark   ");
+    findLine(lines, "coder   ");
     expect(
       shortWindowLabel({ id: "w", label: "730h window", kind: "unknown" }),
     ).toBe("730h");
@@ -419,16 +419,16 @@ describe("renderQuotaTui structure", () => {
     expect(
       shortWindowLabel({
         id: "w",
-        label: "GPT-5.3-Codex-Spark week",
+        label: "Qwen3-Max-Coder week",
         kind: "model",
       }),
-    ).toBe("spark");
+    ).toBe("coder");
   });
 
   it("omits the marker when a window's pace is unknown", () => {
     const lines = render();
-    const spark = findLine(lines, "spark   ");
-    const cell = spark.slice(51);
+    const coder = findLine(lines, "coder   ");
+    const cell = coder.slice(51);
     expect(cell).not.toContain("┃");
     expect(cell).toContain("100%");
   });
@@ -474,7 +474,7 @@ describe("renderQuotaTui structure", () => {
     const narrow = render({ columns: 80 });
     for (const line of narrow) expect(line.length).toBeLessThanOrEqual(80);
     const claudeTitle = findLine(narrow, "● claude");
-    expect(claudeTitle).not.toContain("codex");
+    expect(claudeTitle).not.toContain("alibaba");
     expect(claudeTitle.trimEnd()).toHaveLength(49);
     expect(narrow.length).toBeGreaterThan(render().length);
   });
@@ -697,11 +697,11 @@ describe("renderQuotaTui structure", () => {
 
 describe("cards for providers with no combinable bound", () => {
   /**
-   * Copilot reports real per-window usage but quota-axi cannot say whether those
-   * windows are independent or jointly bounding, so the real interpretation
-   * yields no effective availability at all.
+   * MiMo's interpretation never folds its windows into a bound - no first-party
+   * quota endpoint is established, so model headroom stays unknown - and the
+   * real interpretation therefore yields no effective availability at all.
    */
-  function copilotProvider(stale = false): ProviderQuota {
+  function mimoProvider(stale = false): ProviderQuota {
     const window = (
       id: string,
       label: string,
@@ -716,8 +716,8 @@ describe("cards for providers with no combinable bound", () => {
     });
     return withQuotaSemantics(
       {
-        provider: "copilot",
-        label: "Copilot",
+        provider: "mimo",
+        label: "MiMo",
         source: "api",
         plan: "pro",
         windows: [
@@ -729,19 +729,19 @@ describe("cards for providers with no combinable bound", () => {
           status: stale ? "stale" : "fresh",
           stale,
           checkedAt: GENERATED_AT,
-          sourcesTried: ["apps-json"],
+          sourcesTried: ["env:MIMO_API_KEY"],
         },
       },
       GENERATED_AT,
     );
   }
 
-  function renderWithCopilot(stale = false): string[] {
+  function renderWithMimo(stale = false): string[] {
     return renderQuotaTui(
       {
         generatedAt: GENERATED_AT,
         schemaVersion: 5,
-        providers: [claudeProvider(), copilotProvider(stale)],
+        providers: [claudeProvider(), mimoProvider(stale)],
       },
       { timeZone: "America/Los_Angeles" },
     ).split("\n");
@@ -763,7 +763,7 @@ describe("cards for providers with no combinable bound", () => {
   }
 
   it("names the card per-window instead of showing unknown headroom", () => {
-    const lines = renderWithCopilot();
+    const lines = renderWithMimo();
     const headline = findCardLine(lines, 1, "per-window usage");
     expect(headline).toContain("no combined bound");
     const card = lines.map((line) => line.slice(CARD_COLUMNS + 2)).join("\n");
@@ -772,7 +772,7 @@ describe("cards for providers with no combinable bound", () => {
   });
 
   it("drops the empty effective bar rather than rendering an empty track", () => {
-    const lines = renderWithCopilot();
+    const lines = renderWithMimo();
     const emptyTrack = lines
       .map((line) => stripAnsi(line).slice(CARD_COLUMNS + 2))
       .filter((line) => /^\u2502\s+\u2500{10,}\s+\u2502$/.test(line));
@@ -780,15 +780,15 @@ describe("cards for providers with no combinable bound", () => {
   });
 
   it("keeps the per-window rows it does have", () => {
-    const lines = renderWithCopilot();
+    const lines = renderWithMimo();
     expect(findCardLine(lines, 1, "chat")).toContain("58%");
     expect(findCardLine(lines, 1, "comple")).toContain("88%");
     expect(findCardLine(lines, 1, "premiu")).toContain("100%");
   });
 
   it("still marks the card stale when the snapshot is stale", () => {
-    const lines = renderWithCopilot(true);
-    expect(findCardLine(lines, 1, "\u25d0 copilot")).toContain("stale");
+    const lines = renderWithMimo(true);
+    expect(findCardLine(lines, 1, "\u25d0 mimo")).toContain("stale");
     expect(findCardLine(lines, 1, "stale \u00b7 per-window usage")).toContain(
       "no combined bound",
     );
@@ -915,8 +915,8 @@ describe("cards for providers with no combinable bound", () => {
   });
 
   it("leaves a provider with combinable bounds rendering its effective bar", () => {
-    const lines = renderWithCopilot();
-    const withoutCopilot = renderQuotaTui(
+    const lines = renderWithMimo();
+    const withoutMimo = renderQuotaTui(
       {
         generatedAt: GENERATED_AT,
         schemaVersion: 5,
@@ -925,8 +925,8 @@ describe("cards for providers with no combinable bound", () => {
       { timeZone: "America/Los_Angeles" },
     ).split("\n");
     const claudeCard = lines.map((line) => line.slice(0, CARD_COLUMNS));
-    expect(claudeCard.slice(2, 2 + withoutCopilot.length - 2)).toEqual(
-      withoutCopilot.slice(2).map((line) => line.slice(0, CARD_COLUMNS)),
+    expect(claudeCard.slice(2, 2 + withoutMimo.length - 2)).toEqual(
+      withoutMimo.slice(2).map((line) => line.slice(0, CARD_COLUMNS)),
     );
     expect(findCardLine(lines, 0, "72% week")).toBeDefined();
   });
@@ -1017,10 +1017,10 @@ describe("used-share window rows", () => {
   });
 
   it("still shows ? when remaining is absent on a window that is not a share", () => {
-    const copilot = withQuotaSemantics(
+    const mimo = withQuotaSemantics(
       {
-        provider: "copilot",
-        label: "Copilot",
+        provider: "mimo",
+        label: "MiMo",
         source: "api",
         windows: [
           {
@@ -1030,12 +1030,16 @@ describe("used-share window rows", () => {
             percentUsed: 42,
           },
         ],
-        state: { status: "fresh", stale: false, sourcesTried: ["apps-json"] },
+        state: {
+          status: "fresh",
+          stale: false,
+          sourcesTried: ["env:MIMO_API_KEY"],
+        },
       },
       GENERATED_AT,
     );
     const lines = renderQuotaTui(
-      { generatedAt: GENERATED_AT, schemaVersion: 5, providers: [copilot] },
+      { generatedAt: GENERATED_AT, schemaVersion: 5, providers: [mimo] },
       { timeZone: "America/Los_Angeles" },
     ).split("\n");
     const chat = findLine(lines, "│   chat");
@@ -1045,7 +1049,7 @@ describe("used-share window rows", () => {
     // The used view is a display of the same remaining figure, so it does not
     // turn an unmeasured window into a measured one either.
     const used = renderQuotaTui(
-      { generatedAt: GENERATED_AT, schemaVersion: 5, providers: [copilot] },
+      { generatedAt: GENERATED_AT, schemaVersion: 5, providers: [mimo] },
       { timeZone: "America/Los_Angeles", show: "used" },
     ).split("\n");
     expect(findLine(used, "│   chat")).toBe(chat);
@@ -1105,7 +1109,7 @@ describe("used display preference", () => {
     expect(findCardLine(lines, 0, "│   week")).toContain(" 28%");
     expect(findCardLine(lines, 0, "│   fable")).toContain(" 15%");
     expect(findCardLine(lines, 1, "│   week")).toContain(" 95%");
-    expect(findCardLine(lines, 1, "│   spark")).toContain("  0%");
+    expect(findCardLine(lines, 1, "│   coder")).toContain("  0%");
   });
 
   it("rounds raw consumption independently of remaining in the headline and row", () => {
@@ -1266,12 +1270,12 @@ describe("color handling", () => {
   });
 
   it("pads a shorter account card with blank rows, not its account line", () => {
-    const work = { ...codexProvider(), accountKey: "openai-codex-work" };
+    const work = { ...alibabaProvider(), accountKey: "alibaba-work" };
     const personal = {
-      ...signedOutProvider("kimi", "Codex sign-in required"),
-      provider: "codex",
-      label: "Codex",
-      accountKey: "openai-codex",
+      ...signedOutProvider("kimi", "Alibaba sign-in required"),
+      provider: "alibaba",
+      label: "Alibaba Coding Plan",
+      accountKey: "alibaba",
     };
     const lines = renderQuotaTui(
       {
@@ -1288,9 +1292,9 @@ describe("color handling", () => {
       );
     const accountRows = (card: 0 | 1, key: string): number =>
       cardLines(card).filter((line) => line.includes(`account ${key} `)).length;
-    expect(accountRows(0, "openai-codex-work")).toBe(1);
-    expect(accountRows(1, "openai-codex")).toBe(1);
-    expect(findCardLine(lines, 1, "Codex sign-in required")).toBeDefined();
+    expect(accountRows(0, "alibaba-work")).toBe(1);
+    expect(accountRows(1, "alibaba")).toBe(1);
+    expect(findCardLine(lines, 1, "Alibaba sign-in required")).toBeDefined();
   });
 
   it("keeps the filler account key out of the full footer", () => {
@@ -1304,13 +1308,13 @@ describe("color handling", () => {
     expect(findLine(full.split("\n"), "claude ·")).not.toContain("· default");
     expect(full).toContain("claude · kun@example.com");
 
-    response.providers[0].accountKey = "openai-codex-work";
+    response.providers[0].accountKey = "claude-work";
     expect(
       renderQuotaTui(response, {
         timeZone: "America/Los_Angeles",
         full: true,
       }),
-    ).toContain("claude · openai-codex-work · kun@example.com");
+    ).toContain("claude · claude-work · kun@example.com");
   });
 
   const THEME_SGR = {
@@ -1368,20 +1372,22 @@ describe("color handling", () => {
     },
   );
 
-  // Default frame bytes captured from main at 02396ae, before theme support.
+  // Default frame bytes for this fixture fleet, recorded after the codex and
+  // copilot providers were removed: the fleet itself changed, so the digests
+  // lock the frame this branch renders rather than main's.
   it.each([
     [
       "none",
-      "c5a7c98a02940a76853b3867abe4dbc1d58805cfe03da7472a7013022471c48d",
+      "618e297a160913a276d6a5149399cb05e8bb19b862e8ff50d7c6341792837e18",
     ],
-    ["16", "f5b60c461ccfb6679ccfd343bca23fe45ea10cc838cbafaf25cfd943bf02dcff"],
-    ["256", "e667f782fbd6a88be9f688a59381caa21eef4e122a44f53dbbb51e8fd6833d4c"],
+    ["16", "71d377bd09c0d550e954fd0907b258054721a9d64570074b3ea44f0a9bb94180"],
+    ["256", "83925fd0d4180eb2eb88c45e427b596fc8d248849881a44da2abeff2c1210145"],
     [
       "truecolor",
-      "b41b477f9a2c191b2c484796e2ef5e165ef6bf66b20e3ce6791279a7e19b52b0",
+      "ea9a81db58fc01087d3f0604de19152e2b178b40054e71e65a51a59e3a726242",
     ],
   ] as const)(
-    "keeps the default %s frame byte-identical to main",
+    "keeps the default %s frame byte-identical to its recorded bytes",
     (colorDepth, digest) => {
       const output = renderQuotaTui(fixtureResponse(), {
         timeZone: "America/Los_Angeles",
@@ -1541,8 +1547,8 @@ describe("providers that are not set up", () => {
         claudeProvider(),
         notSetUp("agy", ["cli", "loopback"]),
         brokenKimi(),
-        codexProvider(),
-        notSetUp("alibaba", ["bl-cli"]),
+        alibabaProvider(),
+        notSetUp("devin", ["env:WINDSURF_API_KEY"]),
         notSetUp("opencode-go", ["opencode:auth.json"]),
         notSetUp("commandcode"),
         notSetUp("minimax"),
@@ -1570,13 +1576,15 @@ describe("providers that are not set up", () => {
     expect(lines[0]).toBe(
       "  quota-axi · 2026-08-06 16:21 PDT · 2 live · 0 stale · 1 needs attention · 10 not set up",
     );
-    expect(findLine(lines, "● claude")).toMatch(/● claude .*● codex /);
+    expect(findLine(lines, "● claude")).toMatch(/● claude .*● alibaba /);
     const kimi = lines.findIndex((line) => line.includes("○ kimi"));
     const footer = lines.findIndex((line) => line.includes("○ not set up"));
-    expect(kimi).toBeGreaterThan(lines.findIndex((l) => l.includes("● codex")));
+    expect(kimi).toBeGreaterThan(
+      lines.findIndex((l) => l.includes("● alibaba")),
+    );
     expect(footer).toBeGreaterThan(kimi);
     expect(lines.slice(footer)).toEqual([
-      "  ○ not set up  zai · agy · alibaba · opencode-go · commandcode · minimax · mimo · deepseek",
+      "  ○ not set up  zai · agy · devin · opencode-go · commandcode · minimax · mimo · deepseek",
       "                openrouter · elevenlabs   quota-axi auth shows where each is read",
     ]);
     // No card is drawn for a provider that is not set up.
@@ -1588,8 +1596,8 @@ describe("providers that are not set up", () => {
     const footer = lines.findIndex((line) => line.includes("○ not set up"));
 
     expect(lines.slice(footer)).toEqual([
-      "  ○ not set up  zai · agy · alibaba · opencode-go · commandcode · minimax",
-      "                mimo · deepseek · openrouter · elevenlabs",
+      "  ○ not set up  zai · agy · devin · opencode-go · commandcode · minimax · mimo",
+      "                deepseek · openrouter · elevenlabs",
       "                quota-axi auth shows where each is read",
     ]);
     for (const line of lines)
@@ -1681,7 +1689,7 @@ describe("providers that are not set up", () => {
     const lines = frame({
       generatedAt: GENERATED_AT,
       schemaVersion: 5,
-      providers: [claudeProvider(), codexProvider()],
+      providers: [claudeProvider(), alibabaProvider()],
     });
 
     expect(lines[0]).toBe(
@@ -1690,7 +1698,10 @@ describe("providers that are not set up", () => {
   });
 
   it("names a folded account lane by provider and account key", () => {
-    const work = { ...notSetUp("codex"), accountKey: "openai-codex-work" };
+    const work = {
+      ...notSetUp("grok", ["web"]),
+      accountKey: "grok-work",
+    };
     const lane = { ...notSetUp("zai"), accountKey: "default" };
     const lines = frame({
       generatedAt: GENERATED_AT,
@@ -1698,9 +1709,7 @@ describe("providers that are not set up", () => {
       providers: [work, lane],
     });
 
-    expect(findLine(lines, "○ not set up")).toContain(
-      "codex/openai-codex-work · zai ",
-    );
+    expect(findLine(lines, "○ not set up")).toContain("grok/grok-work · zai ");
   });
 
   it("names a folded account lane by its label instead of its account key", () => {
@@ -1720,8 +1729,8 @@ describe("providers that are not set up", () => {
 
   it("truncates a folded name too long for the footer instead of overflowing", () => {
     const long = {
-      ...notSetUp("codex"),
-      accountKey: `openai-codex-${"w".repeat(80)}`,
+      ...notSetUp("grok", ["web"]),
+      accountKey: `grok-${"w".repeat(80)}`,
     };
     const lines = frame(
       {
@@ -1737,9 +1746,7 @@ describe("providers that are not set up", () => {
       expect(displayColumns(line)).toBeLessThanOrEqual(80);
     }
     // The label never stands alone: the first name shares its line, cut to fit.
-    expect(lines[footer]).toMatch(
-      /^ {2}○ not set up {2}codex\/openai-codex-w+…$/,
-    );
+    expect(lines[footer]).toMatch(/^ {2}○ not set up {2}grok\/grok-w+…$/);
     expect(lines.slice(footer + 1)).toEqual([
       "                zai   quota-axi auth shows where each is read",
     ]);
@@ -1748,8 +1755,8 @@ describe("providers that are not set up", () => {
   it("keeps the --full source footers for folded providers", () => {
     const lines = frame(fleet(), { full: true });
 
-    expect(findLine(lines, "  alibaba · tried")).toContain(
-      "bl-cli (skipped: credentials_missing)",
+    expect(findLine(lines, "  devin · tried")).toContain(
+      "env:WINDSURF_API_KEY (skipped: credentials_missing)",
     );
   });
 });
