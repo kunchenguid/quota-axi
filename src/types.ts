@@ -1,8 +1,6 @@
 export type ProviderId =
   | "claude"
-  | "codex"
   | "cursor"
-  | "copilot"
   | "grok"
   | "kimi"
   | "zai"
@@ -21,9 +19,7 @@ export type ProviderId =
 
 export const PROVIDER_IDS = [
   "claude",
-  "codex",
   "cursor",
-  "copilot",
   "grok",
   "kimi",
   "zai",

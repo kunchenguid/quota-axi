@@ -2,8 +2,6 @@ import { agyAdapter } from "./agy.js";
 import { alibabaAdapter } from "./alibaba.js";
 import { claudeAdapter } from "./claude.js";
 import { commandCodeAdapter } from "./commandcode.js";
-import { codexAdapter } from "./codex.js";
-import { copilotAdapter } from "./copilot.js";
 import { cursorAdapter } from "./cursor.js";
 import { devinAdapter } from "./devin.js";
 import { elevenLabsAdapter } from "./elevenlabs.js";
@@ -25,9 +23,7 @@ import {
 
 export const PROVIDERS: Record<ProviderId, ProviderAdapter> = {
   claude: claudeAdapter,
-  codex: codexAdapter,
   cursor: cursorAdapter,
-  copilot: copilotAdapter,
   grok: grokAdapter,
   kimi: kimiAdapter,
   zai: zaiAdapter,

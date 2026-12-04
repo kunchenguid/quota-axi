@@ -74,28 +74,6 @@ export const MODEL_CATALOG: ModelCatalog = {
       aliases: ["claude-haiku-4.5"],
     },
     {
-      provider: "codex",
-      id: "gpt-5.3-codex",
-      label: "GPT-5.3-Codex",
-      intelligence: "high",
-      windowIds: ["model:codex_bengalfox"],
-      aliases: ["codex_bengalfox", "GPT-5.3-Codex-Spark"],
-    },
-    {
-      provider: "codex",
-      id: "gpt-5.1-codex",
-      label: "GPT-5.1-Codex",
-      intelligence: "high",
-      windowIds: ["model:gpt-5.1-codex"],
-    },
-    {
-      provider: "codex",
-      id: "gpt-5-codex-mini",
-      label: "GPT-5-Codex Mini",
-      intelligence: "medium",
-      windowIds: ["model:gpt-5-codex-mini"],
-    },
-    {
       provider: "grok",
       id: "grok-4",
       label: "Grok 4",

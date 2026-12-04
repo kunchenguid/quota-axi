@@ -13,7 +13,6 @@ import { devinReadingContextId } from "./providers/devin-cache-context.js";
 import { elevenLabsReadingContextId } from "./providers/elevenlabs-cache-context.js";
 import { miniMaxReadingContextId } from "./providers/minimax-cache-context.js";
 import { museReadingContextId } from "./providers/muse-cache-context.js";
-import { isPiCodexSource } from "./providers/pi-codex-credential.js";
 import { fetchLockPath, withLockSync } from "./lib/fetch-lock.js";
 import { inputsDigest, type TracedInputs } from "./lib/input-trace.js";
 import { reuseContextId } from "./lib/reuse-context.js";
@@ -30,7 +29,6 @@ import { PROVIDER_IDS } from "./types.js";
 
 const PROVIDER_SOURCES = [
   "oauth",
-  "pi:openai-codex",
   "cli-rpc",
   "cli",
   "api",
@@ -108,7 +106,6 @@ const CONTEXT_SCOPED_PROVIDERS: Partial<
   commandcode: commandCodeReadingContextId,
   elevenlabs: elevenLabsReadingContextId,
   devin: devinReadingContextId,
-  codex: codexStampContextId,
   minimax: miniMaxReadingContextId,
   muse: museReadingContextId,
 };
@@ -119,33 +116,7 @@ const CONTEXT_SCOPED_PROVIDERS: Partial<
  * the adapter and this writer, while staying off every serialized surface:
  * `JSON.stringify`, `Object.keys` and the TOON encoder all skip symbol keys.
  */
-const CODEX_STORED_ACCOUNT_ID = Symbol("codexStoredAccountId");
 
-type CodexStampedQuota = ProviderQuota & {
-  [CODEX_STORED_ACCOUNT_ID]?: string;
-};
-
-export function stampCodexStoredAccountId(
-  provider: ProviderQuota,
-  accountId: string | undefined,
-): void {
-  if (accountId)
-    (provider as CodexStampedQuota)[CODEX_STORED_ACCOUNT_ID] = accountId;
-}
-
-function codexStampContextId(provider: ProviderQuota): string | undefined {
-  return codexAccountContextId(
-    (provider as CodexStampedQuota)[CODEX_STORED_ACCOUNT_ID],
-  );
-}
-
-function codexAccountContextId(accountId?: string): string | undefined {
-  return accountId
-    ? createHash("sha256")
-        .update(JSON.stringify(["codex-account-v1", accountId]))
-        .digest("hex")
-    : undefined;
-}
 
 /**
  * The verified subscription a snapshot was read from, hashed because the cache
@@ -415,25 +386,7 @@ function readCachedRecord(
  * An unstamped snapshot, or a reading whose tried credentials name no account,
  * cannot establish ownership and is withheld from stale fallback.
  */
-export function readCachedCodexProvider(
-  accountKey: string | undefined,
-  accountIds: readonly string[],
-): ProviderQuota | undefined {
-  if (accountIds.length === 0) return undefined;
-  const records = [
-    readCachedRecord("codex", accountKey),
-    ...(accountKey === "codex-home"
-      ? [readCachedRecord("codex", undefined)]
-      : []),
-  ];
-  return records.find(
-    (record) =>
-      record?.credentialContextId !== undefined &&
-      accountIds.some(
-        (id) => codexAccountContextId(id) === record.credentialContextId,
-      ),
-  )?.snapshot;
-}
+
 
 /**
  * Claude stale quota may only be reused when the cache record proves it was
@@ -642,7 +595,7 @@ function reuseStampsFor(
 
 function isCacheExcluded(provider: ProviderQuota): boolean {
   return (
-    (provider.provider === "claude" || provider.provider === "copilot") &&
+    provider.provider === "claude" &&
     provider.source === "cli"
   );
 }
@@ -675,20 +628,7 @@ export function retireCachedSlot(
  * Retire Codex snapshots stamped with one of the rejected stored account ids.
  * A slot stamped for another account, or not stamped at all, stays.
  */
-export function retireCodexAccount(accountIds: readonly string[]): void {
-  if (!existsSync(cacheFilePath())) return;
-  const contextIds = new Set(accountIds.map(codexAccountContextId));
-  withCacheWriteLock(() => {
-    const existing = readCacheProviders();
-    const remaining = existing.filter(
-      (item) =>
-        item.snapshot.provider !== "codex" ||
-        !(item.credentialContextId && contextIds.has(item.credentialContextId)),
-    );
-    if (remaining.length === existing.length) return;
-    writeCacheFile(cacheFilePath(), remaining);
-  });
-}
+
 
 export function deleteCachedProvider(
   provider: ProviderId,
@@ -792,7 +732,6 @@ function toCacheProvider(provider: ProviderQuota): CachedProvider | undefined {
   // published identity; Codex stamps are optional at write time, but an unstamped
   // snapshot cannot be served as stale.
   if (
-    provider.provider !== "codex" &&
     CONTEXT_SCOPED_PROVIDERS[provider.provider] &&
     !contextId
   )
@@ -807,7 +746,6 @@ function missingRequiredContext(provider: ProviderId): boolean {
   // Codex stamps are optional; Claude, Kimi, Command Code, MiniMax,
   // ElevenLabs, Devin, and Muse must not clear when the current reading has
   // no published context identity.
-  if (provider === "codex") return false;
   const scope = CONTEXT_SCOPED_PROVIDERS[provider];
   return scope !== undefined && !scope({ provider } as ProviderQuota);
 }
@@ -908,8 +846,7 @@ function normalizeCachedProvider(
     !state ||
     !status ||
     !sourcesTried ||
-    windows.length === 0 ||
-    (provider === "codex" && hasInvalidCodexWindowIdentities(windows))
+    windows.length === 0
   )
     return undefined;
 
@@ -1231,7 +1168,7 @@ function cachedSource(value: unknown): ProviderSource | undefined {
   if ((PROVIDER_SOURCES as readonly string[]).includes(source)) {
     return source as ProviderSource;
   }
-  return isPiCodexSource(source) ? (source as ProviderSource) : undefined;
+  return undefined;
 }
 
 function literalValue<const T extends readonly string[]>(

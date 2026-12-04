@@ -582,15 +582,15 @@ function validateProfileOnly(flags: QuotaFlags): void {
     throw new AxiError(
       "--profile-only requires exactly one --provider selector",
       "VALIDATION_ERROR",
-      ["Choose `--provider claude` or `--provider codex`"],
+      ["Choose `--provider claude`"],
     );
   }
   const provider = flags.providers[0];
-  if (provider !== "claude" && provider !== "codex") {
+  if (provider !== "claude") {
     throw new AxiError(
       `--profile-only does not support provider: ${provider}`,
       "VALIDATION_ERROR",
-      ["Choose `--provider claude` or `--provider codex`"],
+      ["Choose `--provider claude`"],
     );
   }
   if (snapshotFile()) {
@@ -607,7 +607,7 @@ function validateProfileOnly(flags: QuotaFlags): void {
       ["Profile-only mode never reads Keychain credentials"],
     );
   }
-  const selector = provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME";
+  const selector = "CLAUDE_CONFIG_DIR";
   if (!process.env[selector]?.trim()) {
     throw new AxiError(
       `--profile-only with --provider ${provider} requires explicit ${selector}`,

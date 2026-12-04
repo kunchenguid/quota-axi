@@ -128,8 +128,6 @@ function semanticsFor(
   switch (provider.provider) {
     case "claude":
       return claudeSemantics(provider.windows, generatedAt);
-    case "codex":
-      return codexSemantics(provider.windows, generatedAt);
     case "grok":
       return grokSemantics(provider.windows, generatedAt);
     case "kimi":
@@ -146,11 +144,6 @@ function semanticsFor(
       );
     case "cursor":
       return cursorSemantics(provider.windows, generatedAt);
-    case "copilot":
-      return unknownSemantics(
-        provider.windows,
-        `quota-axi does not know whether ${provider.label ?? provider.provider}'s reported windows are independent or jointly bounding, so it does not claim an effective remaining percentage.`,
-      );
     case "agy":
       return agySemantics(provider.windows, generatedAt);
     case "alibaba":

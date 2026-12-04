@@ -95,9 +95,7 @@ type StyleSpec = {
 
 const ACCENTS: Record<ProviderId, StyleSpec> = {
   claude: { rgb: [250, 179, 135], ansi16: "93", bold: true },
-  codex: { rgb: [148, 226, 213], ansi16: "96", bold: true },
   cursor: { rgb: [137, 180, 250], ansi16: "94", bold: true },
-  copilot: { rgb: [116, 199, 236], ansi16: "94", bold: true },
   grok: { rgb: [180, 190, 254], ansi16: "95", bold: true },
   kimi: { rgb: [245, 194, 231], ansi16: "95", bold: true },
   zai: { rgb: [129, 216, 209], ansi16: "96", bold: true },
