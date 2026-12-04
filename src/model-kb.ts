@@ -9,10 +9,26 @@ import type { ModelCatalog } from "./types.js";
  * or redistributing any third-party scores.
  */
 export const MODEL_CATALOG: ModelCatalog = {
-  version: "2026-10-08",
+  version: "2026-12-04",
   provenance:
     "Curated editorial intelligence buckets informed by public provider materials and leaderboards, including Artificial Analysis (https://artificialanalysis.ai/). No third-party scores are reproduced.",
   entries: [
+    {
+      provider: "minimax",
+      id: "minimax-m4",
+      label: "MiniMax M4",
+      intelligence: "high",
+      windowIds: ["model:general"],
+      aliases: ["MiniMax-M4", "MiniMax M4"],
+    },
+    {
+      provider: "minimax",
+      id: "minimax-m3.1-flash",
+      label: "MiniMax M3.1 Flash",
+      intelligence: "medium",
+      windowIds: ["model:general"],
+      aliases: ["MiniMax-M3.1-Flash", "MiniMax M3.1 Flash"],
+    },
     {
       provider: "minimax",
       id: "minimax-m3",
