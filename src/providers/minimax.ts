@@ -507,7 +507,9 @@ function normalizeModelWindow(
 ): QuotaWindow | undefined {
   const status = numberValue(row[`${prefix}_status`]);
   const total = numberValue(row[`${prefix}_total_count`]);
-  const reported = numberValue(row[`${prefix}_usage_count`]);
+  const reported =
+    numberValue(row[`${prefix}_usage_count`]) ??
+    numberValue(row[`${prefix}_used_count`]);
   if (isNoAllocationModelWindow(row, prefix)) return undefined;
 
   const startKey =
@@ -518,7 +520,11 @@ function normalizeModelWindow(
       `${prefix}_status`,
       `${prefix}_total_count`,
       `${prefix}_usage_count`,
+      `${prefix}_used_count`,
+      `${prefix}_remains_count`,
       `${prefix}_remaining_percent`,
+      `${prefix}_used_percent`,
+      `${prefix}_total_percent`,
       startKey,
       endKey,
     ].some((key) => Object.hasOwn(row, key))
@@ -535,7 +541,8 @@ function normalizeModelWindow(
   const percentRemaining =
     explicit !== undefined
       ? clampPercent(explicit)
-      : remainingFromCounts(reported, total);
+      : (remainingFromPercentPair(row, prefix) ??
+        remainingFromCounts(reported, total));
   const identity = miniMaxWindowIdentity(prefix, windowSeconds);
   const remaining = percentRemaining ?? (status === 2 ? 0 : undefined);
   return {
@@ -622,6 +629,34 @@ function remainingFromCounts(
   // MiniMax's official CLI preserves the legacy meaning of usage_count when
   // no explicit percentage is present: it is the remaining count.
   return clampPercent((reported / total) * 100);
+}
+
+/**
+ * The console's `remains_percent` payload reports the same window as a
+ * `total_percent` and `used_percent` pair ("100%", "19%") with `-1` counts and
+ * no `remaining_percent`. The remaining percentage is then the difference
+ * between two vendor-reported percentages, never a share inferred from counts.
+ */
+function remainingFromPercentPair(
+  row: Record<string, unknown>,
+  prefix: "current_interval" | "current_weekly",
+): number | undefined {
+  const total = percentValue(row[`${prefix}_total_percent`]);
+  const used = percentValue(row[`${prefix}_used_percent`]);
+  if (total === undefined || used === undefined) return undefined;
+  if (total < 0 || total > 100 || used < 0 || used > total) return undefined;
+  return clampPercent(total - used);
+}
+
+function percentValue(value: unknown): number | undefined {
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (text.endsWith("%")) {
+      const numeric = Number(text.slice(0, -1).trim());
+      return Number.isFinite(numeric) ? numeric : undefined;
+    }
+  }
+  return numberValue(value);
 }
 
 async function requestMiniMax(

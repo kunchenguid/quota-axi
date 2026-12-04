@@ -367,6 +367,71 @@ describe("MiniMax provider", () => {
     expect(unrecognized.untrustedWindowIds).toEqual(["limit:1"]);
   });
 
+  it("reads the console's total and used percent pair for a plan-wide row", () => {
+    expect(
+      normalizeMiniMaxPayload({
+        model_remains: [
+          {
+            model_name: "general",
+            start_time: 1796374987854,
+            end_time: 1796392987854,
+            remains_time: 17999997,
+            current_interval_total_count: -1,
+            current_interval_used_count: -1,
+            current_interval_remains_count: -1,
+            current_interval_used_percent: "0%",
+            current_interval_total_percent: "100%",
+            current_interval_status: 1,
+            weekly_start_time: 1796372929861,
+            weekly_end_time: 1796977729861,
+            weekly_remains_time: 602742004,
+            current_weekly_total_count: -1,
+            current_weekly_used_count: -1,
+            current_weekly_remains_count: -1,
+            current_weekly_used_percent: "19%",
+            current_weekly_total_percent: "100%",
+            current_weekly_status: 1,
+          },
+        ],
+      }).windows,
+    ).toEqual([
+      expect.objectContaining({
+        id: "model:general:5h",
+        kind: "model",
+        percentRemaining: 100,
+        percentUsed: 0,
+        windowSeconds: 18_000,
+      }),
+      expect.objectContaining({
+        id: "model:general:7d",
+        kind: "model",
+        percentRemaining: 81,
+        percentUsed: 19,
+        windowSeconds: 604_800,
+      }),
+    ]);
+  });
+
+  it("withholds a percentage when a row reports neither percent nor counts", () => {
+    const { windows } = normalizeMiniMaxPayload({
+      model_remains: [
+        {
+          model_name: "general",
+          start_time: 1796374987854,
+          end_time: 1796392987854,
+          current_interval_total_count: -1,
+          current_interval_used_count: -1,
+          current_interval_status: 1,
+        },
+      ],
+    });
+    expect(windows).toEqual([
+      expect.objectContaining({ id: "model:general:5h", kind: "model" }),
+    ]);
+    expect(windows[0]?.percentRemaining).toBeUndefined();
+    expect(windows[0]?.percentUsed).toBeUndefined();
+  });
+
   it("reports a China-deployment balance as CNY", async () => {
     const request = vi.fn(async (input: RequestInfo | URL) => {
       expect(String(input)).toBe(
