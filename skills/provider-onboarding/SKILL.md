@@ -83,6 +83,7 @@ Shared machinery lives in `src/providers/delegated-refresh.ts`. It is the **sing
 - **Approved delegates**: Only commands whose rotation behavior is empirically established from the vendor CLI are permitted:
   - Claude: `claude doctor`
   - Grok: `grok models`
+  - Gemini: `gemini --skip-trust --list-extensions`
   - Codex: `app-server` JSON-RPC probe
 
   All other providers (Cursor, Copilot, Kimi, Z.AI, Alibaba, OpenCode Go, Antigravity, Command Code, MiniMax, MiMo, DeepSeek, OpenRouter, ElevenLabs, Devin, Muse, Higgsfield) remain strictly read-only.

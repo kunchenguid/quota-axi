@@ -11,6 +11,7 @@ import { kimiReadingContextId } from "./providers/kimi-cache-context.js";
 import { commandCodeReadingContextId } from "./providers/commandcode-cache-context.js";
 import { devinReadingContextId } from "./providers/devin-cache-context.js";
 import { elevenLabsReadingContextId } from "./providers/elevenlabs-cache-context.js";
+import { geminiReadingContextId } from "./providers/gemini-cache-context.js";
 import { miniMaxReadingContextId } from "./providers/minimax-cache-context.js";
 import { museReadingContextId } from "./providers/muse-cache-context.js";
 import { zaiReadingContextId } from "./providers/zai-cache-context.js";
@@ -103,6 +104,10 @@ const CREDENTIAL_CONTEXT_ID = /^[a-f0-9]{64}$/;
  * the same kind of digest for the credential that answered, and additionally
  * reuses its own fresh snapshot inside the key-endpoint interval, so that
  * stamp is what keeps a replayed reading on the credential that produced it.
+ * Gemini publishes a digest of the Gemini CLI home, the active account that
+ * CLI recorded, and the configured Code Assist project, because one slot serves
+ * every login this host can read; a reading with no recorded account is never
+ * written, so it can never be served for another login.
  */
 const CONTEXT_SCOPED_PROVIDERS: Partial<
   Record<ProviderId, (provider: ProviderQuota) => string | undefined>
@@ -117,6 +122,7 @@ const CONTEXT_SCOPED_PROVIDERS: Partial<
   muse: museReadingContextId,
   copilot: copilotReadingContextId,
   zai: zaiReadingContextId,
+  gemini: geminiReadingContextId,
 };
 
 export function copilotCacheContextId(host: string): string {
@@ -610,6 +616,17 @@ export function readCachedMuseProvider(
   return readCachedProviderInContext("muse", contextId);
 }
 
+/**
+ * Gemini stale quota may only be reused when the cache record proves it was
+ * captured for the same Gemini CLI home, account, and project, so one login's
+ * windows can never stand in for another's.
+ */
+export function readCachedGeminiProvider(
+  contextId: string,
+): ProviderQuota | undefined {
+  return readCachedProviderInContext("gemini", contextId);
+}
+
 export function readCachedCopilotProvider(
   contextId: string,
 ): ProviderQuota | undefined {
@@ -737,6 +754,7 @@ function reuseStampsFor(
         (provider) =>
           (provider as TracedQuota)[READING_INPUTS] === inputs &&
           !isCacheExcluded(provider) &&
+          !readFromUntracedSession(provider) &&
           toCacheProvider(provider),
       )
     )
@@ -779,6 +797,16 @@ function excludeFromFreshReuse(provider: ProviderId): boolean {
   // account discriminator, so --max-age must never serve another seat's
   // credits or jobs as fresh.
   return provider === "muse" || provider === "higgsfield";
+}
+
+/**
+ * A Gemini reading taken from Antigravity (any source but the Gemini CLI's own
+ * `oauth` read) depends on an Antigravity session no traced file names.
+ * Switching or signing out of Antigravity leaves every Gemini file unchanged,
+ * so such a reading gets no reuse stamp and --max-age asks again.
+ */
+function readFromUntracedSession(provider: ProviderQuota): boolean {
+  return provider.provider === "gemini" && provider.source !== "oauth";
 }
 
 function cacheIdentity(provider: ProviderQuota): string {
