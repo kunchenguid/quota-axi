@@ -18,8 +18,10 @@ import {
   readCachedDevinProvider,
   readCachedMiniMaxProvider,
   readCachedProvider,
+  readCachedZaiProvider,
   readReusableProviders,
   retireCodexAccount,
+  stampClaudeReadingContext,
   stampReadingInputs,
   writeCachedProviders,
   stampCodexStoredAccountId,
@@ -42,6 +44,10 @@ import {
   publishDevinReadingContextId,
 } from "../src/providers/devin-cache-context.js";
 import { publishMiniMaxReadingContextId } from "../src/providers/minimax-cache-context.js";
+import {
+  stampZaiReadingContext,
+  zaiCacheContextId,
+} from "../src/providers/zai-cache-context.js";
 import type { ProviderId, ProviderQuota } from "../src/types.js";
 
 const originalXdgCacheHome = process.env.XDG_CACHE_HOME;
@@ -64,6 +70,39 @@ afterEach(() => {
 });
 
 describe("quota cache", () => {
+  it("keeps each Z.AI reading's key identity through copies and later readings", () => {
+    useTempCache();
+    const firstContext = zaiCacheContextId("dummy-zai-account-a");
+    const secondContext = zaiCacheContextId("dummy-zai-account-b");
+    const first = stampZaiReadingContext(quota("zai", 42), firstContext);
+    const second = stampZaiReadingContext(quota("zai", 80), secondContext);
+    writeCachedProviders([{ ...first }]);
+    expect(readCachedZaiProvider(firstContext)?.windows[0]?.percentUsed).toBe(
+      42,
+    );
+    expect(readCachedZaiProvider(secondContext)).toBeUndefined();
+    writeCachedProviders([second]);
+    expect(readCachedZaiProvider(firstContext)).toBeUndefined();
+    expect(readCachedZaiProvider(secondContext)?.windows[0]?.percentUsed).toBe(
+      80,
+    );
+    const serialized = readFileSync(cacheFilePath(), "utf8");
+    expect(serialized).not.toContain("dummy-zai-account-a");
+    expect(serialized).not.toContain("dummy-zai-account-b");
+  });
+
+  it("neither writes nor clears Z.AI quota without a reading identity", () => {
+    useTempCache();
+    const context = zaiCacheContextId("dummy-zai-account-a");
+    writeCachedProviders([stampZaiReadingContext(quota("zai", 42), context)]);
+    const before = readFileSync(cacheFilePath(), "utf8");
+    writeCachedProviders([quota("zai", 80)]);
+    const empty = quota("zai", 0);
+    empty.windows = [];
+    writeCachedProviders([empty]);
+    expect(readFileSync(cacheFilePath(), "utf8")).toBe(before);
+  });
+
   it("serves Codex stale quota only for a matching stored account", () => {
     useTempCache();
     const snapshot = quota("codex", 42);
@@ -161,6 +200,32 @@ describe("quota cache", () => {
 
     expect(() => readCachedProvider("claude")).not.toThrow();
     expect(readCachedProvider("claude")).toBeUndefined();
+  });
+
+  it("retains every cached credit wallet", () => {
+    useTempCache();
+    writeCachedProviders([
+      {
+        ...quota("copilot", 20),
+        credits: {
+          remaining: 49.27,
+          unit: "cny",
+          balances: [
+            { remaining: 0, unit: "usd" },
+            { remaining: 49.27, unit: "cny" },
+          ],
+        },
+      },
+    ]);
+
+    expect(readCachedProvider("copilot")?.credits).toEqual({
+      remaining: 49.27,
+      unit: "cny",
+      balances: [
+        { remaining: 0, unit: "usd" },
+        { remaining: 49.27, unit: "cny" },
+      ],
+    });
   });
 
   it("invalidates Codex identities that do not exactly match duration", () => {
@@ -931,6 +996,28 @@ oauth_host = "https://auth.kimi.ai"
     ]);
 
     expect(readCachedProvider("alibaba")).toBeUndefined();
+  });
+
+  it("clears every Claude slot of one profile context after a fresh empty reading", () => {
+    useTempCache();
+    const contextId = claudeCredentialContextId();
+    const sibling = "f".repeat(64);
+    const siblingLane = { ...quota("claude", 30), accountKey: "profile:other" };
+    stampClaudeReadingContext(siblingLane, sibling);
+    writeCachedProviders([
+      quota("claude", 10),
+      { ...quota("claude", 20), accountKey: "profile:lane" },
+      siblingLane,
+    ]);
+
+    writeCachedProviders([
+      { ...quotaWithoutWindows("claude"), accountKey: "profile:lane" },
+    ]);
+
+    expect(readCachedClaudeProvider(contextId)).toBeUndefined();
+    expect(readCachedClaudeProvider(sibling)).toMatchObject({
+      windows: [{ percentUsed: 30 }],
+    });
   });
 
   it("does not replace a context-scoped snapshot when the current reading has no identity", () => {

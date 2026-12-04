@@ -335,10 +335,26 @@ function providerStateRows(
     ...providerColumns(provider),
     scope: "all",
     kind: "no_quota",
-    detail: `${provider.state.error ?? "no measurable scope"}${suffix}`,
+    detail: `${noQuotaDetail(provider)}${suffix}`,
     remedy: provider.state.remedyCommand ?? NONE,
   });
   return rows;
+}
+
+/**
+ * Why no scope is measurable. A plan whose usage the vendor has not reported
+ * yet names that reason and the plan, so it cannot read as a failed read or a
+ * silent empty one.
+ */
+function noQuotaDetail(provider: ProviderQuota): string {
+  const base = provider.state.error ?? "no measurable scope";
+  const reason = provider.state.reason;
+  if (!reason) return base;
+  const plan =
+    reason === "usage_not_yet_reported" && provider.plan
+      ? `${DETAIL_SEPARATOR}plan ${provider.plan}`
+      : "";
+  return `${base}${DETAIL_SEPARATOR}reason ${reason}${plan}`;
 }
 
 /**
@@ -351,6 +367,12 @@ function creditBalance(provider: ProviderQuota): string | undefined {
   const credits = provider.credits;
   if (!credits) return undefined;
   if (credits.unlimited) return "credits unlimited";
+  const balances = credits.balances;
+  if (balances && balances.length > 0) {
+    return `remaining ${balances
+      .map((balance) => `${balance.remaining} ${balance.unit}`)
+      .join(DETAIL_SEPARATOR)}`;
+  }
   if (credits.remaining === undefined) return undefined;
   return `remaining ${credits.remaining} ${credits.unit ?? "credits"}`;
 }
@@ -503,12 +525,26 @@ function auditBlocks(response: QuotaAxiResponse): string[] {
       worstReserveWindowId: scope.pace?.worstReserveWindowId ?? UNKNOWN,
     })),
   );
+  const locators = response.providers.some(
+    (provider) => provider.accountLocator,
+  );
   const accounts = response.providers.map((provider) => ({
     ...providerColumns(provider),
     email: provider.account?.email ?? "hidden",
     organization: provider.account?.organization ?? NONE,
     accountId: provider.account?.accountId ?? NONE,
     identityStatus: provider.account?.identityStatus ?? UNKNOWN,
+    ...(locators
+      ? {
+          locatorKind: provider.accountLocator?.kind ?? NONE,
+          locatorPath: provider.accountLocator
+            ? collapseHome(provider.accountLocator.path)
+            : NONE,
+          keychainService: provider.accountLocator?.keychainService ?? NONE,
+          delegateEligible:
+            provider.accountLocator?.delegateEligible ?? UNKNOWN,
+        }
+      : {}),
   }));
   const attempts = response.providers.flatMap((provider) =>
     (provider.attempts ?? []).map((attempt) => attemptRow(provider, attempt)),
@@ -621,6 +657,7 @@ export function redactedResponse(
     providers: response.providers.map((provider) => ({
       ...provider,
       account: undefined,
+      accountLocator: undefined,
       attempts: undefined,
     })),
   };

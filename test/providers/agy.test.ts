@@ -22,6 +22,7 @@ import {
 } from "../../src/lib/process.js";
 import { readCachedProvider, writeCachedProviders } from "../../src/cache.js";
 import {
+  agyAdapter,
   fetchQuota,
   fetchQuotaWithRuntime,
   inspectAuthWithRuntime,
@@ -34,8 +35,9 @@ import {
   type AgyConnectionEndpoint,
   type AgyProbeRuntime,
 } from "../../src/providers/agy.js";
+import { providerPresence } from "../../src/lib/source-attempts.js";
 import { withQuotaSemantics } from "../../src/interpretation.js";
-import type { ProviderQuota } from "../../src/types.js";
+import { SELECTION_SCALAR_KEY, type ProviderQuota } from "../../src/types.js";
 
 const originalXdgCacheHome = process.env.XDG_CACHE_HOME;
 const originalPath = process.env.PATH;
@@ -231,6 +233,125 @@ describe("Antigravity quota parsing", () => {
       ["claude_gpt_5h", 18_000],
       ["claude_gpt_weekly", 604_800],
     ]);
+  });
+
+  it("omits Unix epoch sentinel reset_time on unused buckets so sibling scopes stay fresh and compute spendPriority", () => {
+    const result = normalizeAgyPrintUsage(
+      fixture("cli-quota-unused-epoch-reset.json"),
+    );
+
+    expect(result?.windows).toMatchObject([
+      {
+        id: "gemini_5h",
+        percentUsed: 2,
+        percentRemaining: 98,
+        windowSeconds: 18_000,
+        resetsAt: "2026-12-01T21:04:57.000Z",
+      },
+      {
+        id: "gemini_weekly",
+        percentUsed: 1,
+        percentRemaining: 99,
+        windowSeconds: 604_800,
+        resetsAt: "2026-12-08T16:04:57.000Z",
+      },
+      {
+        id: "claude_gpt_5h",
+        percentUsed: 0,
+        percentRemaining: 100,
+        windowSeconds: 18_000,
+      },
+      {
+        id: "claude_gpt_weekly",
+        percentUsed: 0,
+        percentRemaining: 100,
+        windowSeconds: 604_800,
+      },
+    ]);
+    expect(result?.windows[2]?.resetsAt).toBeUndefined();
+    expect(result?.windows[3]?.resetsAt).toBeUndefined();
+
+    const interpreted = withQuotaSemantics(
+      {
+        provider: "agy",
+        label: "Antigravity",
+        source: "cli",
+        windows: result?.windows ?? [],
+        attempts: [{ source: "cli", status: "success" }],
+        state: {
+          status: "fresh",
+          stale: false,
+          refreshedAt: "2026-12-01T16:06:24.129Z",
+          sourcesTried: ["cli"],
+        },
+      },
+      "2026-12-01T16:06:24.129Z",
+    );
+
+    expect(interpreted.state.status).toBe("fresh");
+    expect(interpreted.state.stale).toBe(false);
+    expect(interpreted.quotaSemantics?.status).toBe("known");
+    const gemini = interpreted.quotaSemantics?.effectiveAvailability.find(
+      (item) => item.scope === "gemini",
+    );
+    expect(gemini?.status).toBe("known");
+    expect(gemini?.effectivePercentRemaining).toBe(98);
+    expect(gemini?.selection?.status).toBe("known");
+    expect(gemini?.selection?.[SELECTION_SCALAR_KEY]).toBeCloseTo(-66.5375, 4);
+    const claudeGpt = interpreted.quotaSemantics?.effectiveAvailability.find(
+      (item) => item.scope === "claude_gpt",
+    );
+    expect(claudeGpt?.status).toBe("known");
+    expect(claudeGpt?.effectivePercentRemaining).toBe(100);
+    expect(claudeGpt?.selection).toEqual({ status: "unknown" });
+  });
+
+  it("omits numeric epoch-0 and 1970 reset sentinels in summary and user-status normalization", () => {
+    const summary = normalizeAgyQuotaSummary({
+      groups: [
+        {
+          displayName: "Gemini Models",
+          buckets: [
+            {
+              bucketId: "gemini-5h",
+              window: "5h",
+              remainingFraction: 1,
+              resetTime: 0,
+            },
+            {
+              bucketId: "gemini-weekly",
+              window: "weekly",
+              remainingFraction: 0.9,
+              resetTime: "2026-12-08T16:04:57Z",
+            },
+          ],
+        },
+      ],
+    });
+    expect(summary?.windows[0]?.resetsAt).toBeUndefined();
+    expect(summary?.windows[1]?.resetsAt).toBe("2026-12-08T16:04:57.000Z");
+
+    const userStatus = normalizeAgyUserStatus({
+      userStatus: {
+        cascadeModelConfigData: {
+          clientModelConfigs: [
+            {
+              label: "Unused Model",
+              modelOrAlias: { model: "unused-model" },
+              quotaInfo: {
+                remainingFraction: 1,
+                resetTime: "1970-01-01T00:00:00Z",
+              },
+            },
+          ],
+        },
+      },
+    });
+    expect(userStatus?.windows[0]).toMatchObject({
+      id: "model:unused_model",
+      percentRemaining: 100,
+    });
+    expect(userStatus?.windows[0]?.resetsAt).toBeUndefined();
   });
 
   it("falls back to model windows from user status payloads", () => {
@@ -571,17 +692,75 @@ describe("Antigravity provider", () => {
     expect(result.state.error).toBe("Antigravity quota summary malformed");
   });
 
-  it("uses stale cache when the live loopback source is unavailable", async () => {
-    writeCachedProviders([cachedAgyQuota()]);
+  it.skipIf(process.platform === "win32")(
+    "does not serve cached quota when Antigravity is uninstalled",
+    async () => {
+      writeCachedProviders([cachedAgyQuota()]);
 
-    const result = await fetchQuotaWithRuntime(runtimeWith({ ps: "" }));
+      const result = await fetchQuotaWithRuntime(runtimeWith({ ps: "" }));
+
+      expect(result.state.status).toBe("unavailable");
+      expect(result.state.error).toBe("Antigravity/agy is not running");
+      expect(result.source).not.toBe("cache");
+      expect(providerPresence(result, agyAdapter)).toBe("absent");
+      expect(readCachedProvider("agy")).toBeUndefined();
+    },
+  );
+
+  it.skipIf(process.platform !== "win32")(
+    "keeps cached quota when Windows cannot confirm Antigravity absence",
+    async () => {
+      const runtime = runtimeWith({ ps: "" });
+      const withoutCache = await fetchQuotaWithRuntime(runtime);
+
+      expect(providerPresence(withoutCache, agyAdapter)).toBe("absent");
+
+      writeCachedProviders([cachedAgyQuota()]);
+      const result = await fetchQuotaWithRuntime(runtime);
+
+      expect(result.state.status).toBe("stale");
+      expect(result.source).toBe("cache");
+      expect(providerPresence(result, agyAdapter)).toBe("stale");
+      expect(readCachedProvider("agy")).toBeDefined();
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "reports attention and preserves cache when agy process is running but has no accessible port",
+    async () => {
+      const runtime = runtimeWith({
+        ps: "123 /Users/test/.local/bin/agy\n",
+        lsof: "",
+        cliQuota: Object.assign(new Error("agy missing"), { code: "ENOENT" }),
+      });
+      const withoutCache = await fetchQuotaWithRuntime(runtime);
+
+      expect(providerPresence(withoutCache, agyAdapter)).toBe("attention");
+
+      writeCachedProviders([cachedAgyQuota()]);
+      const result = await fetchQuotaWithRuntime(runtime);
+
+      expect(result.state.status).toBe("stale");
+      expect(result.source).toBe("cache");
+      expect(readCachedProvider("agy")).toBeDefined();
+    },
+  );
+
+  it("preserves cache when language-server process is running without a CSRF token", async () => {
+    writeCachedProviders([cachedAgyQuota()]);
+    const port = 64440;
+
+    const result = await fetchQuotaWithRuntime(
+      runtimeWith({
+        ps: `123 /Applications/Google Antigravity.app/Contents/Resources/bin/language-server\n`,
+        lsofByPid: { 123: lsofFor(123, port) },
+        cliQuota: Object.assign(new Error("agy missing"), { code: "ENOENT" }),
+      }),
+    );
 
     expect(result.state.status).toBe("stale");
     expect(result.source).toBe("cache");
-    expect(result.windows[0]).toMatchObject({
-      id: "gemini_5h",
-      percentRemaining: 88,
-    });
+    expect(readCachedProvider("agy")).toBeDefined();
   });
 
   it("preserves authentication failures and retires stale cache", async () => {
@@ -982,13 +1161,16 @@ exec node "$0-cli.js" "$@"
     ]);
   });
 
-  it("still serves stale cache when both loopback and the CLI are unavailable", async () => {
+  it("keeps stale cache for an installed but stopped Antigravity CLI", async () => {
     writeCachedProviders([cachedAgyQuota()]);
 
     const result = await fetchQuotaWithRuntime(
       runtimeWith({
         ps: "",
-        cliQuota: Object.assign(new Error("agy missing"), { code: "ENOENT" }),
+        agyPath: "/Users/test/.local/bin/agy",
+        cliQuota: Object.assign(new Error("agy timed out"), {
+          code: "ETIMEDOUT",
+        }),
       }),
     );
 
@@ -998,6 +1180,7 @@ exec node "$0-cli.js" "$@"
       id: "gemini_5h",
       percentRemaining: 88,
     });
+    expect(readCachedProvider("agy")).toBeDefined();
   });
 
   it("does not treat a missing agy CLI as remaining quota", async () => {
@@ -1022,6 +1205,41 @@ exec node "$0-cli.js" "$@"
         status: "skipped",
         error: "Antigravity/agy is not running",
         degraded: false,
+      },
+    ]);
+  });
+
+  it("keeps the Gemini 4 Argon bucket out of the Gemini bound", async () => {
+    const nowIso = "2026-10-20T00:00:00.000Z";
+    const fetched = await fetchQuotaWithRuntime(
+      runtimeWith({
+        ps: "",
+        cliQuota: JSON.stringify(fixture("cli-quota-argon.json")),
+      }),
+    );
+    expect(fetched.state.status).toBe("fresh");
+    expect(fetched.windows.map(({ id }) => id)).toEqual([
+      "gemini_weekly",
+      "gemini_argon_weekly",
+      "claude_gpt_weekly",
+    ]);
+
+    const result = withQuotaSemantics(fetched, nowIso);
+
+    expect(result.quotaSemantics).toMatchObject({
+      status: "partial",
+      unresolvedWindowIds: ["gemini_argon_weekly"],
+    });
+    expect(result.quotaSemantics?.effectiveAvailability).toMatchObject([
+      {
+        scope: "gemini",
+        boundedBy: ["gemini_weekly"],
+        effectivePercentRemaining: 99,
+      },
+      {
+        scope: "claude_gpt",
+        boundedBy: ["claude_gpt_weekly"],
+        effectivePercentRemaining: 90,
       },
     ]);
   });

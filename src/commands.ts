@@ -4,6 +4,7 @@ import {
   parseFlags,
   parseModelsFlags,
   readMaxAgeEnv,
+  parseThemeValue,
   type QuotaFlags,
 } from "./args.js";
 import {
@@ -14,12 +15,21 @@ import {
   stampReadingInputs,
   writeCachedProviders,
 } from "./cache.js";
+import { delimiter } from "node:path";
+import {
+  CLAUDE_PROFILES_ENV,
+  claudeListedProfiles,
+} from "./lib/claude-profile.js";
 import { takeFetchTurn } from "./lib/fetch-lock.js";
 import { withInputTrace } from "./lib/input-trace.js";
 import { withQuotaSemantics } from "./interpretation.js";
 import { createModelsResponse, MODEL_CATALOG_PROVIDER_IDS } from "./models.js";
 import { providerPresence } from "./lib/source-attempts.js";
-import { readTuiShowPreference } from "./lib/user-config.js";
+import {
+  readTuiAccountLabels,
+  readTuiShowPreference,
+} from "./lib/user-config.js";
+import { resolveSystemTuiTheme } from "./lib/system-theme.js";
 import { nowIso } from "./lib/time.js";
 import {
   coalesceVerifiedSubscriptions,
@@ -27,6 +37,7 @@ import {
   inspectAccountAuth,
 } from "./providers/accounts.js";
 import { failedProvider } from "./providers/common.js";
+import { claudeSwapEnabled } from "./providers/claude-swap.js";
 import { PROVIDERS } from "./providers/index.js";
 import {
   quotaJsonReport,
@@ -41,6 +52,7 @@ import {
   renderQuotaTui,
   renderTuiHintLine,
   type TuiColorDepth,
+  type TuiTheme,
 } from "./tui.js";
 import { scrollHint } from "./tui-viewport.js";
 import type {
@@ -139,14 +151,35 @@ async function quotaTuiReport(
   options: ProviderOptions,
   maxAgeSeconds: number,
 ): Promise<string> {
-  // A human display preference, so it is read only on this path: TOON and
-  // JSON never see it.
+  // Human display preferences, so they are read only on this path: TOON and
+  // JSON never see them.
   const show = readTuiShowPreference();
-  const terminal = (): { columns?: number; colorDepth: TuiColorDepth } => ({
+  const accountLabel = readTuiAccountLabels();
+  // Precedence: --theme, then QUOTA_AXI_THEME, then dark.
+  // A blank variable selects nothing, matching the project's env conventions.
+  // Validated once here so a variable edited mid-session can never throw inside
+  // the live loop.
+  const envTheme = process.env.QUOTA_AXI_THEME?.trim();
+  const themeSetting =
+    flags.theme ??
+    (envTheme === undefined || envTheme === ""
+      ? "dark"
+      : parseThemeValue(envTheme, "QUOTA_AXI_THEME"));
+  let theme: TuiTheme = "dark";
+  const resolveTheme = async (): Promise<void> => {
+    theme =
+      themeSetting === "system" ? await resolveSystemTuiTheme() : themeSetting;
+  };
+  const terminal = (): {
+    columns?: number;
+    colorDepth: TuiColorDepth;
+    theme: TuiTheme;
+  } => ({
     ...(process.stdout.columns === undefined
       ? {}
       : { columns: process.stdout.columns }),
     colorDepth: detectTuiColorDepth(process.env, process.stdout.isTTY === true),
+    theme,
   });
   // A provider named with --provider is always drawn in full; otherwise the
   // providers that are not set up fold into one line until `a` or --all.
@@ -159,16 +192,20 @@ async function quotaTuiReport(
       providerPresence(provider, PROVIDERS[provider.provider]),
     );
     notSetUp = presence.filter((entry) => entry === "absent").length;
+    // Redaction also removes the locator a lane label can be keyed by.
+    const accountLabels = response.providers.map(accountLabel);
     return renderQuotaTui(redactedResponse(response, flags.full), {
       ...terminal(),
       full: flags.full,
       presence,
       showNotSetUp,
       show,
+      accountLabels,
     });
   };
 
   if (flags.once || !isInteractiveTerminal()) {
+    await resolveTheme();
     return frame(
       await loadQuota(flags.providers, options, false, maxAgeSeconds),
     );
@@ -189,8 +226,9 @@ async function quotaTuiReport(
       : maxAgeSeconds;
   const last = await runLiveTui<QuotaAxiResponse>({
     // `r` is an operator asking for a new reading now, so it never reuses
-    load: (trigger) =>
-      loadQuota(
+    load: async (trigger) => {
+      await resolveTheme();
+      return loadQuota(
         flags.providers,
         options,
         true,
@@ -199,7 +237,8 @@ async function quotaTuiReport(
           : trigger === "tick"
             ? tickMaxAgeSeconds
             : maxAgeSeconds,
-      ),
+      );
+    },
     render: frame,
     status: (scroll) =>
       renderTuiHintLine(
@@ -405,6 +444,9 @@ export async function fetchQuota(
       [`Point ${SNAPSHOT_ENV} at a quota-axi cache file, or unset it`],
     );
   }
+  if (!snapshot && !claudeSwapEnabled()) {
+    validateClaudeProfiles(providers, options);
+  }
   const writesCache = options.credentialMode !== "profile-only" && !snapshot;
   // Providers a lock holder already cached, so the report-wide write below
   // does not stamp them a second time
@@ -557,6 +599,7 @@ async function inspectAuth(
   providers: ProviderId[],
   options: ProviderOptions,
 ): Promise<AuthProviderReport[]> {
+  validateClaudeProfiles(providers, options);
   const reports = (
     await Promise.all(
       providers.map((provider) =>
@@ -570,6 +613,32 @@ async function inspectAuth(
         accountKey: report.accountKey ?? "default",
       }))
     : reports;
+}
+
+/**
+ * A relative `QUOTA_AXI_CLAUDE_PROFILES` entry fails the read, like a
+ * malformed `QUOTA_AXI_MAX_AGE`, instead of being skipped: Claude Code hashes
+ * the raw path to name its Keychain item, so quota-axi cannot guess which
+ * directory was meant. `--profile-only` ignores the variable entirely.
+ */
+function validateClaudeProfiles(
+  providers: ProviderId[],
+  options: ProviderOptions,
+): void {
+  if (
+    !providers.includes("claude") ||
+    options.credentialMode === "profile-only"
+  )
+    return;
+  const [invalid] = claudeListedProfiles()?.invalid ?? [];
+  if (invalid === undefined) return;
+  throw new AxiError(
+    `${CLAUDE_PROFILES_ENV} entry ${JSON.stringify(invalid)} is not an absolute path`,
+    "VALIDATION_ERROR",
+    [
+      `List each Claude config directory as an absolute path, exactly as CLAUDE_CONFIG_DIR would name it, separated by "${delimiter}"`,
+    ],
+  );
 }
 
 function isFailed(provider: ProviderQuota): boolean {
