@@ -1959,4 +1959,24 @@ describe("window row labels", () => {
     const lines = renderAgy(provider);
     expect(lines.join("\n")).not.toContain("credits");
   });
+
+  it("adds no credits row when a window already carries the credit balance", () => {
+    // Grok reports its credit pool both as a `credits` window and as the
+    // provider-level balance; the window row already states it, so the
+    // balance must not render a second time.
+    const withoutBalance = renderQuotaTui(fixtureResponse(), {
+      timeZone: "America/Los_Angeles",
+    });
+    const response = fixtureResponse();
+    const grok = response.providers.find(({ provider }) => provider === "grok");
+    expect(grok?.windows.some(({ id }) => id === "credits")).toBe(true);
+    if (!grok) return;
+    grok.credits = { remaining: 120, unit: "credits" };
+
+    const withBalance = renderQuotaTui(response, {
+      timeZone: "America/Los_Angeles",
+    });
+    expect(withBalance).not.toContain("120 credits remaining");
+    expect(withBalance).toBe(withoutBalance);
+  });
 });
