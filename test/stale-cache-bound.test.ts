@@ -21,6 +21,12 @@ const PROVIDERS = ["grok", "codex", "cursor", "copilot", "zai"] as const;
 type Provider = (typeof PROVIDERS)[number];
 const DAY_MS = 24 * 60 * 60 * 1_000;
 
+// Every CLI spawn is bounded by CLI_TIMEOUT_MS. A test's timeout must
+// cover each spawn it makes, plus vitest's default 5s for its own work, so a
+// slow spawn on a loaded host fails on its own bound rather than vitest's.
+const CLI_TIMEOUT_MS = 30_000;
+const testTimeout = (spawns: number) => spawns * CLI_TIMEOUT_MS + 5_000;
+
 let temporaryDirectories: string[] = [];
 let closedProxy: string;
 
@@ -187,7 +193,7 @@ function fixture(seed?: { timing: WindowTiming; refreshedAt: string }) {
       ],
       {
         encoding: "utf8",
-        timeout: 30_000,
+        timeout: CLI_TIMEOUT_MS,
         env: {
           PATH: bin,
           HOME: home,
@@ -232,7 +238,7 @@ describe("built CLI stale cache fallback bound", () => {
   beforeAll(() => {
     uncached = fixture()("--json", "--full");
     uncachedReport = report(String(uncached.stdout));
-  });
+  }, testTimeout(1));
 
   it("fails each transient read without a cache", () => {
     expect(uncached.status).toBe(1);
@@ -267,7 +273,7 @@ describe("built CLI stale cache fallback bound", () => {
     const tui = run("--tui", "--once");
     expect(tui.stdout).not.toContain("cache · stale");
     expect(tui.stdout).not.toContain("60%");
-  });
+  }, testTimeout(2));
 
   it("reports the failed read once a resetless window outlives its kind", () => {
     const run = fixture({
@@ -283,7 +289,7 @@ describe("built CLI stale cache fallback bound", () => {
         failedRead(uncachedReport[provider]),
       );
     }
-  });
+  }, testTimeout(1));
 
   it("still serves a window whose reset is ahead as stale", () => {
     const now = Date.now();
@@ -303,5 +309,5 @@ describe("built CLI stale cache fallback bound", () => {
         state: { status: "stale", stale: true },
       });
     }
-  });
+  }, testTimeout(1));
 });

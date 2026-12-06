@@ -17,6 +17,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { QuotaAxiResponse } from "../src/types.js";
 
 const BUILT_CLI_ENTRYPOINT = resolve("dist/bin/quota-axi.js");
+// Every CLI spawn is bounded by CLI_TIMEOUT_MS. A test's timeout must
+// cover each spawn it makes, plus vitest's default 5s for its own work, so a
+// slow spawn on a loaded host fails on its own bound rather than vitest's.
+const CLI_TIMEOUT_MS = 10_000;
+const testTimeout = (spawns: number) => spawns * CLI_TIMEOUT_MS + 5_000;
 let temporaryDirectories: string[] = [];
 
 afterEach(() => {
@@ -109,7 +114,7 @@ describe("built Claude --profile-only CLI soft-expiry classification", () => {
       expect(output).not.toContain(accessSentinel);
       expect(output).not.toContain(refreshSentinel);
     }
-  });
+  }, testTimeout(3));
 
   it("keeps an expired profile without a refresh token as auth_required", () => {
     const accessSentinel = "synthetic-expired-no-refresh-access";
@@ -155,7 +160,7 @@ describe("built Claude --profile-only CLI soft-expiry classification", () => {
     expect(snapshot(fixture.credentialPath)).toEqual(fixture.credentialBefore);
     expect(readdirSync(fixture.cacheHome)).toEqual([]);
     expect(fullRun.stdout).not.toContain(accessSentinel);
-  });
+  }, testTimeout(2));
 
   it("keeps an unexpired profile rejected with 401 as auth_required even when refreshable", () => {
     const fixture = createProfileFixture({
@@ -180,7 +185,7 @@ describe("built Claude --profile-only CLI soft-expiry classification", () => {
     });
     expect(jsonReport.providers[0]?.state.authStatus).toBeUndefined();
     expect(existsSync(fixture.delegateMarker)).toBe(false);
-  });
+  }, testTimeout(1));
 
   it("keeps a non-auth usage failure on an expired refreshable profile as an error", () => {
     const fixture = createProfileFixture({
@@ -205,7 +210,7 @@ describe("built Claude --profile-only CLI soft-expiry classification", () => {
     });
     expect(jsonReport.providers[0]?.state.authStatus).toBeUndefined();
     expect(existsSync(fixture.delegateMarker)).toBe(false);
-  });
+  }, testTimeout(1));
 
   it("keeps a valid unexpired profile reading unchanged", () => {
     const accessSentinel = "synthetic-valid-profile-access";
@@ -253,7 +258,7 @@ describe("built Claude --profile-only CLI soft-expiry classification", () => {
     expect(readdirSync(fixture.cacheHome)).toEqual([]);
     expect(fullRun.stdout).not.toContain(accessSentinel);
     expect(fullRun.stdout).not.toContain(refreshSentinel);
-  });
+  }, testTimeout(1));
 });
 
 type ProfileFixtureOptions = {
@@ -380,7 +385,7 @@ globalThis.fetch = async (input, init) => {
       ],
       {
         encoding: "utf8",
-        timeout: 10_000,
+        timeout: CLI_TIMEOUT_MS,
         env: {
           HOME: home,
           XDG_CACHE_HOME: cacheHome,

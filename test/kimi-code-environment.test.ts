@@ -14,6 +14,11 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 const CLI_ENTRYPOINT = resolve("bin/quota-axi.ts");
+// Every CLI spawn is bounded by CLI_TIMEOUT_MS. A test's timeout must
+// cover each spawn it makes, plus vitest's default 5s for its own work, so a
+// slow spawn on a loaded host fails on its own bound rather than vitest's.
+const CLI_TIMEOUT_MS = 15_000;
+const testTimeout = (spawns: number) => spawns * CLI_TIMEOUT_MS + 5_000;
 const GLOBAL_USAGE_URL = "https://api.kimi.ai/coding/v1/usages";
 const MAINLAND_USAGE_URL = "https://api.kimi.com/coding/v1/usages";
 
@@ -78,7 +83,7 @@ oauth_host = "https://auth.kimi.ai"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("probes a stored-expired global (.ai) credential against its own endpoint", () => {
     const fixture = isolatedFixture();
@@ -131,7 +136,7 @@ oauth_host = "https://auth.kimi.ai"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("keeps the default slot and endpoint when no config.toml exists", () => {
     const fixture = isolatedFixture();
@@ -160,7 +165,7 @@ oauth_host = "https://auth.kimi.ai"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("keeps the default slot and endpoint for a mainland-China login", () => {
     const fixture = isolatedFixture();
@@ -199,7 +204,7 @@ key = "oauth/kimi-code"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("never sends the token to an origin outside Kimi Code's own deployments", () => {
     const fixture = isolatedFixture();
@@ -243,7 +248,7 @@ oauth_host = "https://quota-axi-should-never-reach-this.invalid"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("reports a keyring-stored credential as unread rather than absent", () => {
     const fixture = isolatedFixture();
@@ -278,7 +283,7 @@ key = "oauth/kimi-code"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("reports a configured slot whose credential file is absent as missing", () => {
     const fixture = isolatedFixture();
@@ -313,7 +318,7 @@ oauth_host = "https://auth.kimi.ai"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("leaves the Kimi Code home untouched by a successful reading", () => {
     const fixture = isolatedFixture();
@@ -360,7 +365,7 @@ oauth_host = "https://auth.kimi.ai"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("reads a slot named by dotted keys beside an unrelated dotted key", () => {
     const fixture = isolatedFixture();
@@ -405,7 +410,7 @@ oauth.oauth_host = "https://auth.kimi.ai"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("honors an inline OAuth table's storage guard instead of defaulting", () => {
     const fixture = isolatedFixture();
@@ -436,7 +441,7 @@ oauth = { storage = "keyring", key = "oauth/kimi-code-env-synthetic00000007" }
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("reads the slot an inline OAuth table names", () => {
     const fixture = isolatedFixture();
@@ -476,7 +481,7 @@ oauth = { storage = "file", key = "oauth/kimi-code-env-synthetic00000008", oauth
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("resolves a deployment from the single endpoint a config records", () => {
     const fixture = isolatedFixture();
@@ -517,7 +522,7 @@ oauth_host = "https://auth.kimi.ai"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("never pairs the default slot with the other deployment's host", () => {
     const fixture = isolatedFixture();
@@ -553,7 +558,7 @@ oauth_host = "https://auth.kimi.ai"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("never pairs a suffixed slot with the default deployment's host", () => {
     const fixture = isolatedFixture();
@@ -593,7 +598,7 @@ oauth_host = "https://auth.kimi.com"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("assumes no deployment for a suffixed slot that records no endpoint", () => {
     const fixture = isolatedFixture();
@@ -629,7 +634,7 @@ key = "oauth/kimi-code-env-synthetic00000011"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("assumes no deployment when the scan stops before a suffixed slot's endpoints", () => {
     const fixture = isolatedFixture();
@@ -670,7 +675,7 @@ base_url = "https://api.kimi.ai/coding/v1"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("never reads a slot a config it could not walk had not yet named", () => {
     const fixture = isolatedFixture();
@@ -713,7 +718,7 @@ oauth_host = "https://auth.kimi.ai"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("refuses a configured slot key that would leave the credentials directory", () => {
     const fixture = isolatedFixture();
@@ -748,7 +753,7 @@ key = "oauth/../../escaped"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("never reads an assumed slot's contents as the current account's quota", () => {
     const fixture = isolatedFixture();
@@ -780,7 +785,7 @@ key = "oauth/../../escaped"
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("never reads an assumed slot's stale credential as a sign-out", () => {
     const fixture = isolatedFixture();
@@ -824,7 +829,7 @@ key = "oauth/../../escaped"
     // Not a sign-out: the verdict stays `error` rather than `auth_required`,
     // and the snapshot survives for the environment that did produce it.
     expect(cachedProviderIds(fixture)).toContain("kimi");
-  });
+  }, testTimeout(2));
 
   it("never serves one deployment's cached numbers for the other", () => {
     const fixture = isolatedFixture();
@@ -889,7 +894,7 @@ oauth_host = "https://auth.kimi.ai"
         },
       ],
     });
-  });
+  }, testTimeout(3));
 
   /**
    * Pi brokers a credential for the default endpoint and names no Kimi Code
@@ -971,7 +976,7 @@ oauth_host = "https://auth.kimi.ai"
       ],
     });
     expect(cachedProviderIds(fixture)).toContain("kimi");
-  });
+  }, testTimeout(3));
 
   /**
    * The assumed environment and a mainland login name the same slot on the same
@@ -1029,7 +1034,7 @@ oauth_host = "https://auth.kimi.ai"
     // Still not a sign-out: the mainland snapshot is withheld, not retired, so
     // the environment that produced it keeps it.
     expect(cachedProviderIds(fixture)).toContain("kimi");
-  });
+  }, testTimeout(2));
 
   it("still reports a sign-out when a named slot's credential is gone", () => {
     const fixture = isolatedFixture();
@@ -1072,7 +1077,7 @@ key = "oauth/kimi-code"
       ],
     });
     expect(cachedProviderIds(fixture)).not.toContain("kimi");
-  });
+  }, testTimeout(2));
 
   it("reads the managed provider's own table, not a similarly keyed service", () => {
     const fixture = isolatedFixture();
@@ -1130,7 +1135,7 @@ timeout = 5
         },
       ],
     });
-  });
+  }, testTimeout(1));
 });
 
 type IsolatedFixture = {
@@ -1306,7 +1311,7 @@ function runCli(
     ],
     {
       encoding: "utf8",
-      timeout: 15_000,
+      timeout: CLI_TIMEOUT_MS,
       env: {
         HOME: fixture.home,
         XDG_CACHE_HOME: fixture.cacheHome,

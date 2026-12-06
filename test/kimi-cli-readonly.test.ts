@@ -14,6 +14,11 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 const CLI_ENTRYPOINT = resolve("bin/quota-axi.ts");
+// Every CLI spawn is bounded by CLI_TIMEOUT_MS. A test's timeout must
+// cover each spawn it makes, plus vitest's default 5s for its own work, so a
+// slow spawn on a loaded host fails on its own bound rather than vitest's.
+const CLI_TIMEOUT_MS = 15_000;
+const testTimeout = (spawns: number) => spawns * CLI_TIMEOUT_MS + 5_000;
 let temporaryDirectories: string[] = [];
 
 afterEach(() => {
@@ -49,7 +54,7 @@ describe("Kimi CLI credential inspection is read-only", () => {
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("does not create Pi auth state while inspecting quota in an empty home", () => {
     const fixture = isolatedFixture();
@@ -71,7 +76,7 @@ describe("Kimi CLI credential inspection is read-only", () => {
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("reaches a Kimi Code CLI fallback before any Pi state exists", () => {
     const fixture = isolatedFixture();
@@ -145,7 +150,7 @@ globalThis.fetch = async (input, init) => {
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("does not treat ambient KIMI_API_KEY as a Pi credential source", () => {
     const fixture = isolatedFixture();
@@ -175,7 +180,7 @@ globalThis.fetch = async (input, init) => {
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("uses a Pi-managed credential without changing Pi auth state", () => {
     const fixture = isolatedFixture();
@@ -236,7 +241,7 @@ globalThis.fetch = async (input, init) => {
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("falls back to Kimi Code CLI for an unresolved Pi reference", () => {
     const fixture = isolatedFixture();
@@ -320,7 +325,7 @@ globalThis.fetch = async (input, init) => {
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("names the Pi CLI as the remedy for a soft-expired Pi login and does not launch it", () => {
     const fixture = isolatedFixture();
@@ -397,7 +402,7 @@ globalThis.fetch = async (input, init) => {
     expect(auth.stdout).not.toContain("synthetic-pi-refresh-must-not-leak");
     expect(spawnLog(fixture)).toBe("");
     expect(readFileSync(authPath, "utf8")).toBe(before);
-  });
+  }, testTimeout(4));
 
   it("names the Kimi Code CLI as the remedy when that store is the soft-expired login", () => {
     const fixture = isolatedFixture();
@@ -435,7 +440,7 @@ globalThis.fetch = async (input, init) => {
         },
       ],
     });
-  });
+  }, testTimeout(1));
 
   it("keeps the Pi remedy when both Kimi stores are soft-expired", () => {
     const fixture = isolatedFixture();
@@ -478,7 +483,7 @@ globalThis.fetch = async (input, init) => {
       ],
     });
     expect(spawnLog(fixture)).toBe("");
-  });
+  }, testTimeout(1));
 
   it("does not advise a hard Kimi sign-out", () => {
     const fixture = isolatedFixture();
@@ -515,7 +520,7 @@ globalThis.fetch = async (input, init) => {
     expect(state?.reason).toBeUndefined();
     expect(state?.remedyCommand).toBeUndefined();
     expect(spawnLog(fixture)).toBe("");
-  });
+  }, testTimeout(1));
 
   it("keeps the remedy on a stale Kimi snapshot after the login soft-expires", () => {
     const fixture = isolatedFixture();
@@ -578,7 +583,7 @@ globalThis.fetch = async (input, init) => {
     });
     expect(spawnLog(fixture)).toBe("");
     expect(stale.stdout).not.toContain("synthetic-pi-refresh-must-not-leak");
-  });
+  }, testTimeout(2));
 });
 
 type IsolatedFixture = {
@@ -677,7 +682,7 @@ function runCli(
     ],
     {
       encoding: "utf8",
-      timeout: 15_000,
+      timeout: CLI_TIMEOUT_MS,
       env: {
         HOME: fixture.home,
         XDG_CACHE_HOME: fixture.cacheHome,

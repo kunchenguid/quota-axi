@@ -15,6 +15,11 @@ import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 
 const BUILT_CLI_ENTRYPOINT = resolve("dist/bin/quota-axi.js");
+// Every CLI spawn is bounded by CLI_TIMEOUT_MS. A test's timeout must
+// cover each spawn it makes, plus vitest's default 5s for its own work, so a
+// slow spawn on a loaded host fails on its own bound rather than vitest's.
+const CLI_TIMEOUT_MS = 10_000;
+const testTimeout = (spawns: number) => spawns * CLI_TIMEOUT_MS + 5_000;
 let temporaryDirectories: string[] = [];
 
 afterEach(() => {
@@ -93,7 +98,7 @@ globalThis.fetch = async (input, init) => {
       ],
       {
         encoding: "utf8",
-        timeout: 10_000,
+        timeout: CLI_TIMEOUT_MS,
         env: {
           HOME: fixture.home,
           XDG_CACHE_HOME: fixture.cacheHome,
@@ -134,7 +139,7 @@ globalThis.fetch = async (input, init) => {
     expect(snapshot(authPath)).toEqual(authBefore);
     expect(readdirSync(fixture.cacheHome)).toEqual([]);
     expect(result.stdout).not.toContain("synthetic-cleanup-key-731");
-  });
+  }, testTimeout(1));
 });
 
 type IsolatedFixture = {

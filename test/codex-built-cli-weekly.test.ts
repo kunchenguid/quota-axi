@@ -12,6 +12,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { QuotaAxiResponse } from "../src/types.js";
 
 const BUILT_CLI_ENTRYPOINT = resolve("dist/bin/quota-axi.js");
+// Every CLI spawn is bounded by CLI_TIMEOUT_MS. A test's timeout must
+// cover each spawn it makes, plus vitest's default 5s for its own work, so a
+// slow spawn on a loaded host fails on its own bound rather than vitest's.
+const CLI_TIMEOUT_MS = 10_000;
+const testTimeout = (spawns: number) => spawns * CLI_TIMEOUT_MS + 5_000;
 let temporaryDirectories: string[] = [];
 
 afterEach(() => {
@@ -72,7 +77,7 @@ process.stdin.on("data", (chunk) => {
       const args = [BUILT_CLI_ENTRYPOINT, "--provider", "codex", ...flags];
       const result = spawnSync(process.execPath, args, {
         encoding: "utf8",
-        timeout: 10_000,
+        timeout: CLI_TIMEOUT_MS,
         env: {
           HOME: home,
           XDG_CACHE_HOME: cacheHome,
@@ -107,5 +112,5 @@ process.stdin.on("data", (chunk) => {
       ],
       state: { status: "fresh", stale: false },
     });
-  });
+  }, testTimeout(3));
 });
