@@ -32,233 +32,259 @@ afterEach(() => {
 });
 
 describe("built Claude --profile-only CLI soft-expiry classification", () => {
-  it("reports an expired refreshable profile as soft expiry without attempting renewal", () => {
-    const accessSentinel = "synthetic-expired-refreshable-access";
-    const refreshSentinel = "refresh-token-presence-only";
-    const fixture = createProfileFixture({
-      accessToken: accessSentinel,
-      refreshToken: refreshSentinel,
-      expiresAt: "2000-01-01T00:00:00.000Z",
-      usageStatus: 401,
-    });
+  it(
+    "reports an expired refreshable profile as soft expiry without attempting renewal",
+    () => {
+      const accessSentinel = "synthetic-expired-refreshable-access";
+      const refreshSentinel = "refresh-token-presence-only";
+      const fixture = createProfileFixture({
+        accessToken: accessSentinel,
+        refreshToken: refreshSentinel,
+        expiresAt: "2000-01-01T00:00:00.000Z",
+        usageStatus: 401,
+      });
 
-    const jsonRun = fixture.run("--json");
-    expect(jsonRun.status).toBe(1);
-    expect(jsonRun.stderr).toBe("");
-    const jsonReport = JSON.parse(jsonRun.stdout) as QuotaAxiResponse;
-    expect(jsonReport.providers).toHaveLength(1);
-    expect(jsonReport.providers[0]).toMatchObject({
-      provider: "claude",
-      windows: [],
-      state: {
-        status: "unavailable",
-        stale: false,
-        error: "Claude access token expired",
-        authStatus: "expired_refreshable",
-      },
-    });
-    expect(jsonReport.providers[0]?.state.reason).toBeUndefined();
-    expect(jsonReport.providers[0]?.state.remedyCommand).toBeUndefined();
-    expect(jsonReport.providers[0]?.notSetUp).toBeUndefined();
-    expect(jsonReport.help).toBeUndefined();
-
-    const fullRun = fixture.run("--full", "--json");
-    expect(fullRun.status).toBe(1);
-    expect(fullRun.stderr).toBe("");
-    const fullReport = JSON.parse(fullRun.stdout) as QuotaAxiResponse;
-    expect(fullReport.providers[0]).toMatchObject({
-      provider: "claude",
-      source: "unavailable",
-      windows: [],
-      state: {
-        status: "unavailable",
-        stale: false,
-        error: "Claude access token expired",
-        authStatus: "expired_refreshable",
-        sourcesTried: ["oauth-file"],
-      },
-      attempts: [
-        {
-          source: "oauth-file",
-          status: "failed",
+      const jsonRun = fixture.run("--json");
+      expect(jsonRun.status).toBe(1);
+      expect(jsonRun.stderr).toBe("");
+      const jsonReport = JSON.parse(jsonRun.stdout) as QuotaAxiResponse;
+      expect(jsonReport.providers).toHaveLength(1);
+      expect(jsonReport.providers[0]).toMatchObject({
+        provider: "claude",
+        windows: [],
+        state: {
+          status: "unavailable",
+          stale: false,
           error: "Claude access token expired",
+          authStatus: "expired_refreshable",
         },
-      ],
-    });
+      });
+      expect(jsonReport.providers[0]?.state.reason).toBeUndefined();
+      expect(jsonReport.providers[0]?.state.remedyCommand).toBeUndefined();
+      expect(jsonReport.providers[0]?.notSetUp).toBeUndefined();
+      expect(jsonReport.help).toBeUndefined();
 
-    const toonRun = fixture.run();
-    expect(toonRun.status).toBe(1);
-    expect(toonRun.stderr).toBe("");
-    expect(toonRun.stdout).toContain(
-      "claude,all,unavailable,Claude access token expired (auth expired_refreshable),none",
-    );
+      const fullRun = fixture.run("--full", "--json");
+      expect(fullRun.status).toBe(1);
+      expect(fullRun.stderr).toBe("");
+      const fullReport = JSON.parse(fullRun.stdout) as QuotaAxiResponse;
+      expect(fullReport.providers[0]).toMatchObject({
+        provider: "claude",
+        source: "unavailable",
+        windows: [],
+        state: {
+          status: "unavailable",
+          stale: false,
+          error: "Claude access token expired",
+          authStatus: "expired_refreshable",
+          sourcesTried: ["oauth-file"],
+        },
+        attempts: [
+          {
+            source: "oauth-file",
+            status: "failed",
+            error: "Claude access token expired",
+          },
+        ],
+      });
 
-    expect(fixture.readRequests()).toEqual([
-      {
-        url: "https://api.anthropic.com/api/oauth/usage",
-        authorizationMatches: true,
-      },
-      {
-        url: "https://api.anthropic.com/api/oauth/usage",
-        authorizationMatches: true,
-      },
-      {
-        url: "https://api.anthropic.com/api/oauth/usage",
-        authorizationMatches: true,
-      },
-    ]);
-    expect(existsSync(fixture.delegateMarker)).toBe(false);
-    expect(snapshot(fixture.credentialPath)).toEqual(fixture.credentialBefore);
-    expect(readdirSync(fixture.cacheHome)).toEqual([]);
-    for (const output of [jsonRun.stdout, fullRun.stdout, toonRun.stdout]) {
-      expect(output).not.toContain(accessSentinel);
-      expect(output).not.toContain(refreshSentinel);
-    }
-  }, testTimeout(3));
+      const toonRun = fixture.run();
+      expect(toonRun.status).toBe(1);
+      expect(toonRun.stderr).toBe("");
+      expect(toonRun.stdout).toContain(
+        "claude,all,unavailable,Claude access token expired (auth expired_refreshable),none",
+      );
 
-  it("keeps an expired profile without a refresh token as auth_required", () => {
-    const accessSentinel = "synthetic-expired-no-refresh-access";
-    const fixture = createProfileFixture({
-      accessToken: accessSentinel,
-      expiresAt: "2000-01-01T00:00:00.000Z",
-      usageStatus: 401,
-    });
-
-    const fullRun = fixture.run("--full", "--json");
-    expect(fullRun.status).toBe(1);
-    expect(fullRun.stderr).toBe("");
-    const fullReport = JSON.parse(fullRun.stdout) as QuotaAxiResponse;
-    expect(fullReport.providers[0]).toMatchObject({
-      provider: "claude",
-      source: "unavailable",
-      windows: [],
-      state: {
-        status: "auth_required",
-        stale: false,
-        error: "Claude sign-in required",
-        sourcesTried: ["oauth-file"],
-      },
-      attempts: [
+      expect(fixture.readRequests()).toEqual([
         {
-          source: "oauth-file",
-          status: "failed",
+          url: "https://api.anthropic.com/api/oauth/usage",
+          authorizationMatches: true,
+        },
+        {
+          url: "https://api.anthropic.com/api/oauth/usage",
+          authorizationMatches: true,
+        },
+        {
+          url: "https://api.anthropic.com/api/oauth/usage",
+          authorizationMatches: true,
+        },
+      ]);
+      expect(existsSync(fixture.delegateMarker)).toBe(false);
+      expect(snapshot(fixture.credentialPath)).toEqual(
+        fixture.credentialBefore,
+      );
+      expect(readdirSync(fixture.cacheHome)).toEqual([]);
+      for (const output of [jsonRun.stdout, fullRun.stdout, toonRun.stdout]) {
+        expect(output).not.toContain(accessSentinel);
+        expect(output).not.toContain(refreshSentinel);
+      }
+    },
+    testTimeout(3),
+  );
+
+  it(
+    "keeps an expired profile without a refresh token as auth_required",
+    () => {
+      const accessSentinel = "synthetic-expired-no-refresh-access";
+      const fixture = createProfileFixture({
+        accessToken: accessSentinel,
+        expiresAt: "2000-01-01T00:00:00.000Z",
+        usageStatus: 401,
+      });
+
+      const fullRun = fixture.run("--full", "--json");
+      expect(fullRun.status).toBe(1);
+      expect(fullRun.stderr).toBe("");
+      const fullReport = JSON.parse(fullRun.stdout) as QuotaAxiResponse;
+      expect(fullReport.providers[0]).toMatchObject({
+        provider: "claude",
+        source: "unavailable",
+        windows: [],
+        state: {
+          status: "auth_required",
+          stale: false,
+          error: "Claude sign-in required",
+          sourcesTried: ["oauth-file"],
+        },
+        attempts: [
+          {
+            source: "oauth-file",
+            status: "failed",
+            error: "Claude sign-in required",
+          },
+        ],
+      });
+      expect(fullReport.providers[0]?.state.authStatus).toBeUndefined();
+
+      const toonRun = fixture.run();
+      expect(toonRun.status).toBe(1);
+      expect(toonRun.stderr).toBe("");
+      expect(toonRun.stdout).toContain(
+        "claude,all,auth_required,Claude sign-in required,none",
+      );
+      expect(toonRun.stdout).not.toContain("expired_refreshable");
+
+      expect(existsSync(fixture.delegateMarker)).toBe(false);
+      expect(snapshot(fixture.credentialPath)).toEqual(
+        fixture.credentialBefore,
+      );
+      expect(readdirSync(fixture.cacheHome)).toEqual([]);
+      expect(fullRun.stdout).not.toContain(accessSentinel);
+    },
+    testTimeout(2),
+  );
+
+  it(
+    "keeps an unexpired profile rejected with 401 as auth_required even when refreshable",
+    () => {
+      const fixture = createProfileFixture({
+        accessToken: "synthetic-unexpired-revoked-access",
+        refreshToken: "refresh-token-presence-only",
+        expiresAt: "2035-01-01T00:00:00.000Z",
+        usageStatus: 401,
+      });
+
+      const jsonRun = fixture.run("--json");
+      expect(jsonRun.status).toBe(1);
+      expect(jsonRun.stderr).toBe("");
+      const jsonReport = JSON.parse(jsonRun.stdout) as QuotaAxiResponse;
+      expect(jsonReport.providers[0]).toMatchObject({
+        provider: "claude",
+        windows: [],
+        state: {
+          status: "auth_required",
+          stale: false,
           error: "Claude sign-in required",
         },
-      ],
-    });
-    expect(fullReport.providers[0]?.state.authStatus).toBeUndefined();
+      });
+      expect(jsonReport.providers[0]?.state.authStatus).toBeUndefined();
+      expect(existsSync(fixture.delegateMarker)).toBe(false);
+    },
+    testTimeout(1),
+  );
 
-    const toonRun = fixture.run();
-    expect(toonRun.status).toBe(1);
-    expect(toonRun.stderr).toBe("");
-    expect(toonRun.stdout).toContain(
-      "claude,all,auth_required,Claude sign-in required,none",
-    );
-    expect(toonRun.stdout).not.toContain("expired_refreshable");
+  it(
+    "keeps a non-auth usage failure on an expired refreshable profile as an error",
+    () => {
+      const fixture = createProfileFixture({
+        accessToken: "synthetic-expired-server-error-access",
+        refreshToken: "refresh-token-presence-only",
+        expiresAt: "2000-01-01T00:00:00.000Z",
+        usageStatus: 500,
+      });
 
-    expect(existsSync(fixture.delegateMarker)).toBe(false);
-    expect(snapshot(fixture.credentialPath)).toEqual(fixture.credentialBefore);
-    expect(readdirSync(fixture.cacheHome)).toEqual([]);
-    expect(fullRun.stdout).not.toContain(accessSentinel);
-  }, testTimeout(2));
-
-  it("keeps an unexpired profile rejected with 401 as auth_required even when refreshable", () => {
-    const fixture = createProfileFixture({
-      accessToken: "synthetic-unexpired-revoked-access",
-      refreshToken: "refresh-token-presence-only",
-      expiresAt: "2035-01-01T00:00:00.000Z",
-      usageStatus: 401,
-    });
-
-    const jsonRun = fixture.run("--json");
-    expect(jsonRun.status).toBe(1);
-    expect(jsonRun.stderr).toBe("");
-    const jsonReport = JSON.parse(jsonRun.stdout) as QuotaAxiResponse;
-    expect(jsonReport.providers[0]).toMatchObject({
-      provider: "claude",
-      windows: [],
-      state: {
-        status: "auth_required",
-        stale: false,
-        error: "Claude sign-in required",
-      },
-    });
-    expect(jsonReport.providers[0]?.state.authStatus).toBeUndefined();
-    expect(existsSync(fixture.delegateMarker)).toBe(false);
-  }, testTimeout(1));
-
-  it("keeps a non-auth usage failure on an expired refreshable profile as an error", () => {
-    const fixture = createProfileFixture({
-      accessToken: "synthetic-expired-server-error-access",
-      refreshToken: "refresh-token-presence-only",
-      expiresAt: "2000-01-01T00:00:00.000Z",
-      usageStatus: 500,
-    });
-
-    const jsonRun = fixture.run("--json");
-    expect(jsonRun.status).toBe(1);
-    expect(jsonRun.stderr).toBe("");
-    const jsonReport = JSON.parse(jsonRun.stdout) as QuotaAxiResponse;
-    expect(jsonReport.providers[0]).toMatchObject({
-      provider: "claude",
-      windows: [],
-      state: {
-        status: "error",
-        stale: false,
-        error: "Claude quota unavailable (500)",
-      },
-    });
-    expect(jsonReport.providers[0]?.state.authStatus).toBeUndefined();
-    expect(existsSync(fixture.delegateMarker)).toBe(false);
-  }, testTimeout(1));
-
-  it("keeps a valid unexpired profile reading unchanged", () => {
-    const accessSentinel = "synthetic-valid-profile-access";
-    const refreshSentinel = "refresh-token-presence-only";
-    const fixture = createProfileFixture({
-      accessToken: accessSentinel,
-      refreshToken: refreshSentinel,
-      expiresAt: "2035-01-01T00:00:00.000Z",
-      usageStatus: 200,
-    });
-
-    const fullRun = fixture.run("--full", "--json");
-    expect(fullRun.status).toBe(0);
-    expect(fullRun.stderr).toBe("");
-    const fullReport = JSON.parse(fullRun.stdout) as QuotaAxiResponse;
-    expect(fullReport.providers[0]).toMatchObject({
-      provider: "claude",
-      source: "oauth",
-      account: {
-        accountId: "synthetic-account-id",
-        identityStatus: "verified",
-      },
-      windows: [
-        {
-          id: "five_hour",
-          label: "session",
-          kind: "session",
-          percentUsed: 25,
-          percentRemaining: 75,
+      const jsonRun = fixture.run("--json");
+      expect(jsonRun.status).toBe(1);
+      expect(jsonRun.stderr).toBe("");
+      const jsonReport = JSON.parse(jsonRun.stdout) as QuotaAxiResponse;
+      expect(jsonReport.providers[0]).toMatchObject({
+        provider: "claude",
+        windows: [],
+        state: {
+          status: "error",
+          stale: false,
+          error: "Claude quota unavailable (500)",
         },
-      ],
-      state: {
-        status: "fresh",
-        stale: false,
-        sourcesTried: ["oauth-file", "oauth-profile"],
-      },
-      attempts: [
-        { source: "oauth-file", status: "success" },
-        { source: "oauth-profile", status: "success" },
-      ],
-    });
-    expect(fullReport.providers[0]?.state.authStatus).toBeUndefined();
-    expect(existsSync(fixture.delegateMarker)).toBe(false);
-    expect(snapshot(fixture.credentialPath)).toEqual(fixture.credentialBefore);
-    expect(readdirSync(fixture.cacheHome)).toEqual([]);
-    expect(fullRun.stdout).not.toContain(accessSentinel);
-    expect(fullRun.stdout).not.toContain(refreshSentinel);
-  }, testTimeout(1));
+      });
+      expect(jsonReport.providers[0]?.state.authStatus).toBeUndefined();
+      expect(existsSync(fixture.delegateMarker)).toBe(false);
+    },
+    testTimeout(1),
+  );
+
+  it(
+    "keeps a valid unexpired profile reading unchanged",
+    () => {
+      const accessSentinel = "synthetic-valid-profile-access";
+      const refreshSentinel = "refresh-token-presence-only";
+      const fixture = createProfileFixture({
+        accessToken: accessSentinel,
+        refreshToken: refreshSentinel,
+        expiresAt: "2035-01-01T00:00:00.000Z",
+        usageStatus: 200,
+      });
+
+      const fullRun = fixture.run("--full", "--json");
+      expect(fullRun.status).toBe(0);
+      expect(fullRun.stderr).toBe("");
+      const fullReport = JSON.parse(fullRun.stdout) as QuotaAxiResponse;
+      expect(fullReport.providers[0]).toMatchObject({
+        provider: "claude",
+        source: "oauth",
+        account: {
+          accountId: "synthetic-account-id",
+          identityStatus: "verified",
+        },
+        windows: [
+          {
+            id: "five_hour",
+            label: "session",
+            kind: "session",
+            percentUsed: 25,
+            percentRemaining: 75,
+          },
+        ],
+        state: {
+          status: "fresh",
+          stale: false,
+          sourcesTried: ["oauth-file", "oauth-profile"],
+        },
+        attempts: [
+          { source: "oauth-file", status: "success" },
+          { source: "oauth-profile", status: "success" },
+        ],
+      });
+      expect(fullReport.providers[0]?.state.authStatus).toBeUndefined();
+      expect(existsSync(fixture.delegateMarker)).toBe(false);
+      expect(snapshot(fixture.credentialPath)).toEqual(
+        fixture.credentialBefore,
+      );
+      expect(readdirSync(fixture.cacheHome)).toEqual([]);
+      expect(fullRun.stdout).not.toContain(accessSentinel);
+      expect(fullRun.stdout).not.toContain(refreshSentinel);
+    },
+    testTimeout(1),
+  );
 });
 
 type ProfileFixtureOptions = {

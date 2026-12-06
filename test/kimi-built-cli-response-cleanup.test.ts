@@ -30,26 +30,28 @@ afterEach(() => {
 });
 
 describe("built Kimi CLI response cleanup", () => {
-  it("awaits cancellation of an unread streaming 503 response", () => {
-    const fixture = isolatedFixture();
-    const authPath = join(fixture.home, ".pi", "agent", "auth.json");
-    mkdirSync(dirname(authPath), { recursive: true, mode: 0o700 });
-    writeFileSync(
-      authPath,
-      JSON.stringify({
-        "kimi-coding": {
-          type: "api_key",
-          key: "synthetic-cleanup-key-731",
-        },
-      }),
-      { mode: 0o600 },
-    );
-    const authBefore = snapshot(authPath);
-    const preload = join(fixture.root, "synthetic-503-fetch.mjs");
-    const cleanupMarker = join(fixture.root, "response-cleanup.json");
-    writeFileSync(
-      preload,
-      `import { writeFileSync } from "node:fs";
+  it(
+    "awaits cancellation of an unread streaming 503 response",
+    () => {
+      const fixture = isolatedFixture();
+      const authPath = join(fixture.home, ".pi", "agent", "auth.json");
+      mkdirSync(dirname(authPath), { recursive: true, mode: 0o700 });
+      writeFileSync(
+        authPath,
+        JSON.stringify({
+          "kimi-coding": {
+            type: "api_key",
+            key: "synthetic-cleanup-key-731",
+          },
+        }),
+        { mode: 0o600 },
+      );
+      const authBefore = snapshot(authPath);
+      const preload = join(fixture.root, "synthetic-503-fetch.mjs");
+      const cleanupMarker = join(fixture.root, "response-cleanup.json");
+      writeFileSync(
+        preload,
+        `import { writeFileSync } from "node:fs";
 
 let cancelCount = 0;
 globalThis.fetch = async (input, init) => {
@@ -82,64 +84,66 @@ globalThis.fetch = async (input, init) => {
   });
 };
 `,
-      { mode: 0o600 },
-    );
+        { mode: 0o600 },
+      );
 
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--import",
-        pathToFileURL(preload).href,
-        BUILT_CLI_ENTRYPOINT,
-        "--provider",
-        "kimi",
-        "--json",
-        "--full",
-      ],
-      {
-        encoding: "utf8",
-        timeout: CLI_TIMEOUT_MS,
-        env: {
-          HOME: fixture.home,
-          XDG_CACHE_HOME: fixture.cacheHome,
-          KIMI_CODE_HOME: fixture.kimiCodeHome,
-          KIMI_CLEANUP_MARKER: cleanupMarker,
-          PATH: process.env.PATH ?? "",
-        },
-      },
-    );
-    if (result.error) throw result.error;
-
-    expect(result.status).toBe(1);
-    expect(result.stderr).toBe("");
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      providers: [
+      const result = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          pathToFileURL(preload).href,
+          BUILT_CLI_ENTRYPOINT,
+          "--provider",
+          "kimi",
+          "--json",
+          "--full",
+        ],
         {
-          provider: "kimi",
-          source: "unavailable",
-          state: {
-            status: "error",
-            error: "provider_unavailable",
-            sourcesTried: ["pi:kimi-coding"],
+          encoding: "utf8",
+          timeout: CLI_TIMEOUT_MS,
+          env: {
+            HOME: fixture.home,
+            XDG_CACHE_HOME: fixture.cacheHome,
+            KIMI_CODE_HOME: fixture.kimiCodeHome,
+            KIMI_CLEANUP_MARKER: cleanupMarker,
+            PATH: process.env.PATH ?? "",
           },
         },
-      ],
-    });
-    expect(JSON.parse(readFileSync(cleanupMarker, "utf8"))).toEqual({
-      cancelCount: 1,
-      request: {
-        url: "https://api.kimi.com/coding/v1/usages",
-        method: "GET",
-        redirect: "manual",
-        credentials: "omit",
-        authorizationMatches: true,
-      },
-      cleanupCompleted: true,
-    });
-    expect(snapshot(authPath)).toEqual(authBefore);
-    expect(readdirSync(fixture.cacheHome)).toEqual([]);
-    expect(result.stdout).not.toContain("synthetic-cleanup-key-731");
-  }, testTimeout(1));
+      );
+      if (result.error) throw result.error;
+
+      expect(result.status).toBe(1);
+      expect(result.stderr).toBe("");
+      expect(JSON.parse(result.stdout)).toMatchObject({
+        providers: [
+          {
+            provider: "kimi",
+            source: "unavailable",
+            state: {
+              status: "error",
+              error: "provider_unavailable",
+              sourcesTried: ["pi:kimi-coding"],
+            },
+          },
+        ],
+      });
+      expect(JSON.parse(readFileSync(cleanupMarker, "utf8"))).toEqual({
+        cancelCount: 1,
+        request: {
+          url: "https://api.kimi.com/coding/v1/usages",
+          method: "GET",
+          redirect: "manual",
+          credentials: "omit",
+          authorizationMatches: true,
+        },
+        cleanupCompleted: true,
+      });
+      expect(snapshot(authPath)).toEqual(authBefore);
+      expect(readdirSync(fixture.cacheHome)).toEqual([]);
+      expect(result.stdout).not.toContain("synthetic-cleanup-key-731");
+    },
+    testTimeout(1),
+  );
 });
 
 type IsolatedFixture = {

@@ -251,63 +251,78 @@ describe("built CLI stale cache fallback bound", () => {
     }
   });
 
-  it("reports the failed read, not a window whose reset has passed", () => {
-    const now = Date.now();
-    const run = fixture({
-      timing: {
-        startsAt: new Date(now - 8 * DAY_MS).toISOString(),
-        resetsAt: new Date(now - DAY_MS).toISOString(),
-      },
-      refreshedAt: new Date(now - 5 * DAY_MS).toISOString(),
-    });
-
-    const json = run("--json", "--full");
-    expect(json.status).toBe(uncached.status);
-    const providers = report(json.stdout);
-    for (const provider of PROVIDERS) {
-      expect(failedRead(providers[provider])).toEqual(
-        failedRead(uncachedReport[provider]),
-      );
-    }
-
-    const tui = run("--tui", "--once");
-    expect(tui.stdout).not.toContain("cache · stale");
-    expect(tui.stdout).not.toContain("60%");
-  }, testTimeout(2));
-
-  it("reports the failed read once a resetless window outlives its kind", () => {
-    const run = fixture({
-      timing: {},
-      refreshedAt: new Date(Date.now() - 60 * DAY_MS).toISOString(),
-    });
-
-    const json = run("--json", "--full");
-    expect(json.status).toBe(uncached.status);
-    const providers = report(json.stdout);
-    for (const provider of PROVIDERS) {
-      expect(failedRead(providers[provider])).toEqual(
-        failedRead(uncachedReport[provider]),
-      );
-    }
-  }, testTimeout(1));
-
-  it("still serves a window whose reset is ahead as stale", () => {
-    const now = Date.now();
-    const resetsAt = new Date(now + DAY_MS).toISOString();
-    const run = fixture({
-      timing: { startsAt: new Date(now - 6 * DAY_MS).toISOString(), resetsAt },
-      refreshedAt: new Date(now - 60 * 60 * 1_000).toISOString(),
-    });
-
-    const json = run("--json", "--full");
-    expect(json.status).toBe(0);
-    const providers = report(json.stdout);
-    for (const provider of PROVIDERS) {
-      expect(providers[provider]).toMatchObject({
-        source: "cache",
-        windows: [{ percentRemaining: 60, resetsAt }],
-        state: { status: "stale", stale: true },
+  it(
+    "reports the failed read, not a window whose reset has passed",
+    () => {
+      const now = Date.now();
+      const run = fixture({
+        timing: {
+          startsAt: new Date(now - 8 * DAY_MS).toISOString(),
+          resetsAt: new Date(now - DAY_MS).toISOString(),
+        },
+        refreshedAt: new Date(now - 5 * DAY_MS).toISOString(),
       });
-    }
-  }, testTimeout(1));
+
+      const json = run("--json", "--full");
+      expect(json.status).toBe(uncached.status);
+      const providers = report(json.stdout);
+      for (const provider of PROVIDERS) {
+        expect(failedRead(providers[provider])).toEqual(
+          failedRead(uncachedReport[provider]),
+        );
+      }
+
+      const tui = run("--tui", "--once");
+      expect(tui.stdout).not.toContain("cache · stale");
+      expect(tui.stdout).not.toContain("60%");
+    },
+    testTimeout(2),
+  );
+
+  it(
+    "reports the failed read once a resetless window outlives its kind",
+    () => {
+      const run = fixture({
+        timing: {},
+        refreshedAt: new Date(Date.now() - 60 * DAY_MS).toISOString(),
+      });
+
+      const json = run("--json", "--full");
+      expect(json.status).toBe(uncached.status);
+      const providers = report(json.stdout);
+      for (const provider of PROVIDERS) {
+        expect(failedRead(providers[provider])).toEqual(
+          failedRead(uncachedReport[provider]),
+        );
+      }
+    },
+    testTimeout(1),
+  );
+
+  it(
+    "still serves a window whose reset is ahead as stale",
+    () => {
+      const now = Date.now();
+      const resetsAt = new Date(now + DAY_MS).toISOString();
+      const run = fixture({
+        timing: {
+          startsAt: new Date(now - 6 * DAY_MS).toISOString(),
+          resetsAt,
+        },
+        refreshedAt: new Date(now - 60 * 60 * 1_000).toISOString(),
+      });
+
+      const json = run("--json", "--full");
+      expect(json.status).toBe(0);
+      const providers = report(json.stdout);
+      for (const provider of PROVIDERS) {
+        expect(providers[provider]).toMatchObject({
+          source: "cache",
+          windows: [{ percentRemaining: 60, resetsAt }],
+          state: { status: "stale", stale: true },
+        });
+      }
+    },
+    testTimeout(1),
+  );
 });
