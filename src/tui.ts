@@ -78,8 +78,12 @@ const TWO_COLUMN_MIN = CARD_WIDTH * 2 + CARD_GUTTER;
 const EFFECTIVE_BAR_WIDTH = 41;
 /** Keeps the longest provider id, a label, and the title's right side on one card row. */
 const ACCOUNT_LABEL_WIDTH = 20;
+/** Default window-row label column: a 7-char label plus one space. */
+const WINDOW_LABEL_COLUMN = 8;
+/** Widest label column a card may take from its bars to keep labels distinct. */
+const MAX_WINDOW_LABEL_COLUMN = 16;
 /** 3 gutter + 8 label + bar + 1 + 4 percent + 2 + 6 reset + 1 = CARD_INTERIOR. */
-const WINDOW_BAR_WIDTH = CARD_INTERIOR - 25;
+const WINDOW_BAR_WIDTH = CARD_INTERIOR - 17 - WINDOW_LABEL_COLUMN;
 const MIN_COLUMNS = 80;
 const MAX_COLUMNS = 120;
 const GRAPHEME_SEGMENTER = new Intl.Segmenter("en", {
@@ -503,14 +507,17 @@ function buildLiveCard(
 
   if (provider.windows.length > 0) {
     lines.push(interior([], border));
+    const layout = windowRowLayout(provider.windows);
     for (const window of provider.windows) {
       lines.push(
         interior(
-          windowRow(window, generatedAtMs, provider.windows, show),
+          windowRow(window, generatedAtMs, provider.windows, show, layout),
           border,
         ),
       );
     }
+    const credits = creditsBalanceRow(provider, layout);
+    if (credits) lines.push(interior(credits, border));
   }
 
   const jobs = provider.jobs;
@@ -622,19 +629,7 @@ function creditsOnlyHeadline(
   border: CardBorder,
 ): Line[] | undefined {
   if (provider.windows.length > 0) return undefined;
-  const credits = provider.credits;
-  if (!credits) return undefined;
-  const balances = credits.balances;
-  const amount =
-    credits.unlimited === true
-      ? "unlimited"
-      : balances && balances.length > 0
-        ? `${balances
-            .map((balance) => `${balance.remaining} ${balance.unit}`)
-            .join(" · ")} remaining`
-        : credits.remaining === undefined
-          ? undefined
-          : `${credits.remaining} ${credits.unit ?? "credits"} remaining`;
+  const amount = creditsAmount(provider.credits);
   if (amount === undefined) return undefined;
   return [
     interior(
@@ -647,6 +642,45 @@ function creditsOnlyHeadline(
       ],
       border,
     ),
+  ];
+}
+
+/** The vendor's balance as reported, never converted into a percentage. */
+function creditsAmount(credits: ProviderQuota["credits"]): string | undefined {
+  if (!credits) return undefined;
+  if (credits.unlimited === true) return "unlimited";
+  const balances = credits.balances;
+  if (balances && balances.length > 0) {
+    return `${balances
+      .map((balance) => `${balance.remaining} ${balance.unit}`)
+      .join(" · ")} remaining`;
+  }
+  if (credits.remaining === undefined) return undefined;
+  return `${credits.remaining} ${credits.unit ?? "credits"} remaining`;
+}
+
+/**
+ * A provider with quota windows can also report a separate credit balance
+ * (Antigravity's AI credits, spent once a plan window is exhausted). The
+ * balance has no cap and no reset, so it is a plain row under the windows and
+ * never enters a bar or the headline. A balance that is already a `credits`
+ * window is not repeated.
+ */
+function creditsBalanceRow(
+  provider: ProviderQuota,
+  layout: WindowRowLayout,
+): Line | undefined {
+  if (provider.windows.length === 0) return undefined;
+  if (provider.windows.some(({ id }) => id === "credits")) return undefined;
+  const amount = creditsAmount(provider.credits);
+  if (amount === undefined) return undefined;
+  return [
+    { text: "   " },
+    { text: padEndDisplay("credits", layout.labelColumn), style: "label" },
+    {
+      text: truncate(amount, CARD_INTERIOR - 4 - layout.labelColumn),
+      style: "dim",
+    },
   ];
 }
 
@@ -786,17 +820,21 @@ function windowRow(
   generatedAtMs: number,
   windows: QuotaWindow[],
   show: TuiShow,
+  layout: WindowRowLayout = windowRowLayout(windows),
 ): Line {
   if (window.shareOf) {
-    return shareWindowRow(window, generatedAtMs, windows);
+    return shareWindowRow(window, generatedAtMs, windows, layout);
   }
   const pct = window.percentRemaining;
   const marker = window.pace?.timeRemainingPercent;
   const reset = resetCountdown(window, generatedAtMs);
   return [
     { text: "   " },
-    { text: padEndDisplay(shortWindowLabel(window), 8), style: "label" },
-    ...thinBar(pct, marker, WINDOW_BAR_WIDTH, show),
+    {
+      text: padEndDisplay(layout.label(window), layout.labelColumn),
+      style: "label",
+    },
+    ...thinBar(pct, marker, layout.barWidth, show),
     { text: " " },
     {
       text: (pct === undefined
@@ -819,15 +857,19 @@ function shareWindowRow(
   window: QuotaWindow,
   generatedAtMs: number,
   windows: QuotaWindow[],
+  layout: WindowRowLayout,
 ): Line {
   const reset = resetCountdown(window, generatedAtMs);
-  const captionWidth = WINDOW_BAR_WIDTH + 1 + 4;
+  const captionWidth = layout.barWidth + 1 + 4;
   return [
     { text: "   " },
-    { text: padEndDisplay(shortWindowLabel(window), 8), style: "label" },
+    {
+      text: padEndDisplay(layout.label(window), layout.labelColumn),
+      style: "label",
+    },
     {
       text: padEndDisplay(
-        truncate(shareCaption(window, windows), captionWidth),
+        truncate(shareCaption(window, windows, layout), captionWidth),
         captionWidth,
       ),
       style: "label",
@@ -838,10 +880,14 @@ function shareWindowRow(
   ];
 }
 
-function shareCaption(window: QuotaWindow, windows: QuotaWindow[]): string {
+function shareCaption(
+  window: QuotaWindow,
+  windows: QuotaWindow[],
+  layout: WindowRowLayout,
+): string {
   const parent = windows.find((candidate) => candidate.id === window.shareOf);
   const parentLabel = parent
-    ? shortWindowLabel(parent)
+    ? layout.label(parent)
     : truncate(window.shareOf ?? "", 7);
   if (window.percentUsed === undefined) return `share of ${parentLabel}`;
   return `${Math.round(window.percentUsed)}% of ${parentLabel}`;
@@ -1022,11 +1068,17 @@ export function headlineLabel(
   if (names.length === 0 || names.length !== ids.length) {
     return truncate(scopeLabel(scope), width);
   }
-  const suffix =
-    scope !== undefined && !scope.startsWith("all_")
-      ? ` · ${humanize(scope.replace(/^(?:model|product):/, "")).toLowerCase()}`
-      : "";
   const joined = names.join(" + ");
+  const scopeName =
+    scope !== undefined && !scope.startsWith("all_")
+      ? humanize(scope.replace(/^(?:model|product):/, "")).toLowerCase()
+      : undefined;
+  // A window label that already names its scope ("gemini 5-hour" in scope
+  // gemini) needs no suffix repeating it.
+  const suffix =
+    scopeName !== undefined && !namesScope(joined, scopeName)
+      ? ` · ${scopeName}`
+      : "";
   let windowLabel = joined;
   if (displayWidth(joined) > width) {
     const tie = names.length > 1 ? ` +${names.length - 1}` : "";
@@ -1038,6 +1090,13 @@ export function headlineLabel(
   return displayWidth(`${windowLabel}${suffix}`) <= width
     ? `${windowLabel}${suffix}`
     : windowLabel;
+}
+
+/** Compare on letters and digits only, so "claude/gpt" names "claude gpt". */
+function namesScope(label: string, scopeName: string): boolean {
+  const squash = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, "");
+  const scopeKey = squash(scopeName);
+  return scopeKey !== "" && squash(label).includes(scopeKey);
 }
 
 function compactHeadlineWindowName(label: string, width: number): string {
@@ -1073,6 +1132,80 @@ export function shortWindowLabel(window: QuotaWindow): string {
   }
   if (displayWidth(label) > 7) label = truncate(label, 7);
   return label || truncate(window.id, 7);
+}
+
+export type WindowRowLayout = {
+  /** The row label each window shows in this card. */
+  label(window: QuotaWindow): string;
+  /** Label column width, including the trailing space. */
+  labelColumn: number;
+  /** Window bar width; the label column grows only at the bars' expense. */
+  barWidth: number;
+};
+
+/**
+ * Lay out one card's window rows. The 7-char short labels stay whenever they
+ * are distinct. When two rows of the card would share a short label (two
+ * groups' "Gemini 5-hour" and "Claude/GPT 5-hour" both compress to "hour"),
+ * the rows would be indistinguishable, so every row of that card switches to
+ * its compact full label and the label column widens to fit, up to
+ * MAX_WINDOW_LABEL_COLUMN, taking the width from the bars.
+ */
+export function windowRowLayout(windows: QuotaWindow[]): WindowRowLayout {
+  const short = new Map(
+    windows.map((window) => [window.id, shortWindowLabel(window)]),
+  );
+  if (new Set(short.values()).size === short.size) {
+    return {
+      label: (window) => short.get(window.id) ?? shortWindowLabel(window),
+      labelColumn: WINDOW_LABEL_COLUMN,
+      barWidth: WINDOW_BAR_WIDTH,
+    };
+  }
+  const compact = new Map(
+    windows.map((window) => [window.id, compactWindowLabel(window)]),
+  );
+  const longest = Math.max(
+    0,
+    ...[...compact.values()].map((label) => displayWidth(label)),
+  );
+  const labelColumn = Math.min(
+    MAX_WINDOW_LABEL_COLUMN,
+    Math.max(WINDOW_LABEL_COLUMN, longest + 1),
+  );
+  return {
+    label: (window) =>
+      truncate(
+        compact.get(window.id) ?? compactWindowLabel(window),
+        labelColumn - 1,
+      ),
+    labelColumn,
+    barWidth: WINDOW_BAR_WIDTH - (labelColumn - WINDOW_LABEL_COLUMN),
+  };
+}
+
+/**
+ * A window label with its trailing period token abbreviated and everything
+ * else kept: "Claude/GPT 5-hour" -> "claude/gpt 5h", "Gemini weekly" ->
+ * "gemini wk". The group name is what tells such rows apart, so it is never
+ * dropped.
+ */
+export function compactWindowLabel(window: QuotaWindow): string {
+  const tokens = window.label.split(/[\s_]+/).filter(Boolean);
+  const last = tokens.length > 1 ? tokens[tokens.length - 1] : undefined;
+  if (last !== undefined) {
+    const period = compactPeriod(last);
+    if (period !== undefined) tokens[tokens.length - 1] = period;
+  }
+  return tokens.join(" ").toLowerCase() || truncate(window.id, 7);
+}
+
+function compactPeriod(token: string): string | undefined {
+  if (/^(?:5|five)-?hours?$/i.test(token)) return "5h";
+  if (/^week(?:ly)?$/i.test(token)) return "wk";
+  if (/^(?:daily|day)$/i.test(token)) return "day";
+  if (/^month(?:ly)?$/i.test(token)) return "mo";
+  return undefined;
 }
 
 function resetCountdown(window: QuotaWindow, generatedAtMs: number): string {

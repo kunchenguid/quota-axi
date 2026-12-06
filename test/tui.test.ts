@@ -4,16 +4,22 @@ import {
   detectTuiColorDepth,
   formatCountdown,
   renderQuotaTui,
+  compactWindowLabel,
   renderTuiHintLine,
   shortWindowLabel,
   thinBar,
+  windowRowLayout,
 } from "../src/tui.js";
 import { withQuotaSemantics } from "../src/interpretation.js";
 import { withUsageFetchFailure } from "../src/providers/usage-fetch-failure.js";
 import { providerPresence } from "../src/lib/source-attempts.js";
 import { redactedResponse } from "../src/render.js";
 import { PROVIDER_IDS } from "../src/types.js";
-import type { ProviderQuota, QuotaAxiResponse } from "../src/types.js";
+import type {
+  ProviderQuota,
+  QuotaAxiResponse,
+  QuotaWindow,
+} from "../src/types.js";
 import {
   claudeProvider,
   codexProvider,
@@ -364,7 +370,9 @@ describe("renderQuotaTui structure", () => {
       columns: 80,
       timeZone: "America/Los_Angeles",
     }).split("\n");
-    expect(findLine(lines, "85% fable week · fable")).toBeDefined();
+    expect(findLine(lines, "85% fable week")).toBeDefined();
+    expect(lines.join("\n")).not.toContain("model:");
+    expect(lines.join("\n")).not.toContain("fable week · fable");
   });
 
   it("compacts long model-window names without hiding their period", () => {
@@ -1811,5 +1819,144 @@ describe("account labels", () => {
       expect(displayColumns(line)).toBeLessThanOrEqual(120);
     }
     expect(displayColumns(title)).toBe(CARD_COLUMNS);
+  });
+});
+
+/** An Antigravity reading shaped like `agy -p /quota` plus `/credits`. */
+function agyProvider(): ProviderQuota {
+  const credits: ProviderQuota["credits"] = { remaining: 0, unit: "credits" };
+  const at = (hours: number) =>
+    new Date(Date.parse(GENERATED_AT) + hours * 3_600_000).toISOString();
+  const window = (
+    id: string,
+    label: string,
+    percentRemaining: number,
+    hours: number,
+    windowSeconds: number,
+  ): QuotaWindow => ({
+    id,
+    label,
+    kind: windowSeconds === 18_000 ? "session" : "weekly",
+    percentRemaining,
+    percentUsed: 100 - percentRemaining,
+    resetsAt: at(hours),
+    windowSeconds,
+  });
+  return withQuotaSemantics(
+    {
+      provider: "agy",
+      label: "Antigravity",
+      source: "cli",
+      windows: [
+        window("gemini_5h", "Gemini 5-hour", 0, 3, 18_000),
+        window("gemini_weekly", "Gemini weekly", 48, 161, 604_800),
+        window("claude_gpt_5h", "Claude/GPT 5-hour", 57, 4.5, 18_000),
+        window("claude_gpt_weekly", "Claude/GPT weekly", 28, 91, 604_800),
+      ],
+      credits,
+      state: {
+        status: "fresh",
+        stale: false,
+        refreshedAt: GENERATED_AT,
+        sourcesTried: ["cli"],
+      },
+    },
+    GENERATED_AT,
+  );
+}
+
+function renderAgy(provider: ProviderQuota): string[] {
+  return renderQuotaTui(
+    { generatedAt: GENERATED_AT, schemaVersion: 5, providers: [provider] },
+    { columns: 80, timeZone: "America/Los_Angeles" },
+  ).split("\n");
+}
+
+describe("window row labels", () => {
+  it("keeps 7-char short labels when every row's label is distinct", () => {
+    const claude = fixtureResponse().providers[0];
+    const layout = windowRowLayout(claude.windows);
+    expect(layout.labelColumn).toBe(8);
+    expect(claude.windows.map((window) => layout.label(window))).toEqual(
+      claude.windows.map((window) => shortWindowLabel(window)),
+    );
+  });
+
+  it("switches a card to compact full labels when short labels collide", () => {
+    const agy = agyProvider();
+    // The short labels collide: both 5-hour windows compress to "hour".
+    expect(agy.windows.map((window) => shortWindowLabel(window))).toEqual([
+      "hour",
+      "gemini…",
+      "hour",
+      "claude…",
+    ]);
+    const layout = windowRowLayout(agy.windows);
+    expect(agy.windows.map((window) => layout.label(window))).toEqual([
+      "gemini 5h",
+      "gemini wk",
+      "claude/gpt 5h",
+      "claude/gpt wk",
+    ]);
+    expect(layout.labelColumn).toBe(14);
+    expect(layout.labelColumn + layout.barWidth).toBe(8 + 22);
+  });
+
+  it("caps the widened label column and truncates labels past it", () => {
+    const layout = windowRowLayout([
+      { id: "a_5h", label: "Gemini Argon Preview 5-hour", kind: "session" },
+      { id: "b_5h", label: "Claude/GPT 5-hour", kind: "session" },
+    ]);
+    expect(layout.labelColumn).toBe(16);
+    expect(
+      layout.label({
+        id: "a_5h",
+        label: "Gemini Argon Preview 5-hour",
+        kind: "session",
+      }),
+    ).toBe("gemini argon p…");
+  });
+
+  it("abbreviates only a trailing period token", () => {
+    const label = (text: string) =>
+      compactWindowLabel({ id: "w", label: text, kind: "unknown" });
+    expect(label("Gemini 5-hour")).toBe("gemini 5h");
+    expect(label("Claude/GPT weekly")).toBe("claude/gpt wk");
+    expect(label("Fable week")).toBe("fable wk");
+    expect(label("Team monthly")).toBe("team mo");
+    expect(label("weekly")).toBe("weekly");
+    expect(label("Weekly Gemini")).toBe("weekly gemini");
+  });
+
+  it("renders distinct Antigravity rows aligned to the card and its credits", () => {
+    const lines = renderAgy(agyProvider());
+    const rows = [
+      findLine(lines, "│   gemini 5h     "),
+      findLine(lines, "│   gemini wk     "),
+      findLine(lines, "│   claude/gpt 5h "),
+      findLine(lines, "│   claude/gpt wk "),
+    ];
+    for (const row of rows) {
+      expect(row.length).toBe(CARD_COLUMNS);
+      expect(row.endsWith("│")).toBe(true);
+    }
+    expect(rows[0]).toContain("  0%");
+    expect(rows[3]).toContain(" 28%");
+    const credits = findLine(lines, "│   credits       0 credits remaining");
+    expect(credits.length).toBe(CARD_COLUMNS);
+    expect(lines.join("\n")).not.toMatch(/│ {3}hour /u);
+  });
+
+  it("does not repeat the scope after a headline window that names it", () => {
+    const lines = renderAgy(agyProvider());
+    const headline = findLine(lines, "0% gemini 5-hour");
+    expect(headline).not.toContain("· gemini");
+  });
+
+  it("omits the credits row when the provider reports no balance", () => {
+    const provider = agyProvider();
+    delete provider.credits;
+    const lines = renderAgy(provider);
+    expect(lines.join("\n")).not.toContain("credits");
   });
 });
