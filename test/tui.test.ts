@@ -1914,7 +1914,30 @@ describe("window row labels", () => {
         label: "Gemini Argon Preview 5-hour",
         kind: "session",
       }),
-    ).toBe("gemini argon p…");
+    ).toBe("gemini argo… 5h");
+  });
+
+  it("keeps each period whole when capped labels share one long name", () => {
+    // Codex named-limit windows: both short labels compress to "spark", and
+    // right-truncation would leave both as "gpt-preview-sp…".
+    const windows: QuotaWindow[] = [
+      {
+        id: "model:codex_previewfeature:5h",
+        label: "GPT-Preview-Spark session",
+        kind: "model",
+      },
+      {
+        id: "model:codex_previewfeature:7d",
+        label: "GPT-Preview-Spark week",
+        kind: "model",
+      },
+    ];
+    const layout = windowRowLayout(windows);
+    expect(layout.labelColumn).toBe(16);
+    expect(windows.map((window) => layout.label(window))).toEqual([
+      "gpt-pr… session",
+      "gpt-preview… wk",
+    ]);
   });
 
   it("abbreviates only a trailing period token", () => {

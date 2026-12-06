@@ -1082,7 +1082,7 @@ export function headlineLabel(
   let windowLabel = joined;
   if (displayWidth(joined) > width) {
     const tie = names.length > 1 ? ` +${names.length - 1}` : "";
-    windowLabel = `${compactHeadlineWindowName(
+    windowLabel = `${truncateKeepingPeriod(
       names[0],
       width - displayWidth(tie),
     )}${tie}`;
@@ -1099,7 +1099,12 @@ function namesScope(label: string, scopeName: string): boolean {
   return scopeKey !== "" && squash(label).includes(scopeKey);
 }
 
-function compactHeadlineWindowName(label: string, width: number): string {
+/**
+ * Fit a window label to `width` keeping its trailing period token whole and
+ * shortening the name before it ("gpt-pr… session"), so two periods of one
+ * named window stay distinguishable. A single token falls back to truncation.
+ */
+function truncateKeepingPeriod(label: string, width: number): string {
   const safeLabel = sanitizeTerminalText(label);
   if (displayWidth(safeLabel) <= width) return safeLabel;
   const parts = safeLabel.match(/^(.*\S)\s+(\S+)$/u);
@@ -1149,7 +1154,8 @@ export type WindowRowLayout = {
  * groups' "Gemini 5-hour" and "Claude/GPT 5-hour" both compress to "hour"),
  * the rows would be indistinguishable, so every row of that card switches to
  * its compact full label and the label column widens to fit, up to
- * MAX_WINDOW_LABEL_COLUMN, taking the width from the bars.
+ * MAX_WINDOW_LABEL_COLUMN, taking the width from the bars. A label past
+ * that cap keeps its period and shortens its name instead.
  */
 export function windowRowLayout(windows: QuotaWindow[]): WindowRowLayout {
   const short = new Map(
@@ -1175,7 +1181,7 @@ export function windowRowLayout(windows: QuotaWindow[]): WindowRowLayout {
   );
   return {
     label: (window) =>
-      truncate(
+      truncateKeepingPeriod(
         compact.get(window.id) ?? compactWindowLabel(window),
         labelColumn - 1,
       ),
