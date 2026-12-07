@@ -116,6 +116,7 @@ This reference details the credential sources, endpoint contracts, quota window 
 - **Quota Semantics**: Rolling 5-hour ($12), weekly ($30), and monthly ($60) stacked plan caps jointly bind `all_models`. Requests are blocked when any cap is hit.
 - **Limitations**: The endpoint supplies no cycle duration of its own, so plan-declared cycle lengths fill in when the payload carries none (a payload-supplied duration still wins) and pace, runway, and selection are measurable. The endpoint provides no Zen balance. An exhausted plan window with balance fallback reports plan-exhausted with fallback named in prose.
 - **Sources**: `defaultOpenCodeGoCredentialSources` (opt-in Pi auth, then OpenCode 2.x's read-only `opencode.db` `credential` row `opencode:opencode.db`, then legacy `opencode:auth.json`). Read-only; no refresh delegate.
+- **Multi-Account Lanes**: `discoverOpenCodeGoAccounts` reports one lane per distinct credential across the provider's surfaces: the opt-in Pi entries (`opencode-go` plus `opencode-go-*` siblings, keys are the entry ids) and the opencode stores (keys `opencode-db`, `opencode-auth`). Byte-identical keys fold into the first lane's `accountKeys`; a sole credential from a configured store keeps the legacy single-winner path. Contract: [README OpenCode Go keys](../../README.md#opencode-go-keys).
 
 ---
 
