@@ -83,6 +83,9 @@ const POWER_USAGE = fixture("power-usage");
  */
 const POWER_USAGE_WINDOWED = fixture("power-usage-windowed");
 const POWER_USAGE_CAPTURED_AT = Date.parse("2026-12-01T04:32:16.000Z");
+// Synthetic usage and resets in the observed Power Usage response shape.
+const POWER_USAGE_EXHAUSTED = fixture("power-usage-exhausted");
+const POWER_USAGE_EXHAUSTED_AT = Date.parse("2026-12-06T20:00:00.000Z");
 /** Muse Code 1.4.0 Power Usage mint: active plan, `subs_usage` omitted. */
 const EMPTY_ACTIVE = {
   api_key: "SENTINEL-MUSE-ISSUED-KEY-must-never-appear",
@@ -122,6 +125,7 @@ beforeEach(() => {
 
 afterEach(() => {
   process.exitCode = undefined;
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   rmSync(directory, { recursive: true, force: true });
@@ -1256,6 +1260,96 @@ describe("Muse quota semantics", () => {
         ?.effectivePercentRemaining,
     ).toBeUndefined();
   });
+});
+
+describe("Muse Power Usage reports", () => {
+  const originalMuse = PROVIDERS.muse;
+  afterEach(() => {
+    PROVIDERS.muse = originalMuse;
+  });
+
+  it("reports Power Usage headroom and spendPriority when both windows are live", async () => {
+    useDiskCache();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(POWER_USAGE_CAPTURED_AT);
+    PROVIDERS.muse = testAdapter({
+      fetch: sequentialFetch([jsonResponse(POWER_USAGE_WINDOWED)]),
+      now: Date.now,
+    });
+    const toon = await capture(["--provider", "muse"]);
+
+    expect(toon).toMatch(/muse,all_models,100,\d+(\.\d+)?,through_reset,/);
+    expect(toon).not.toContain("no_quota");
+  });
+
+  it("reports an exhausted live week in default output and the TUI after the five-hour reset", async () => {
+    useDiskCache();
+    vi.stubEnv("XDG_CONFIG_HOME", join(directory, "config"));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(POWER_USAGE_EXHAUSTED_AT);
+    const request = sequentialFetch([jsonResponse(POWER_USAGE_EXHAUSTED)]);
+    // The TUI and JSON replay the same context-scoped reading inside the gate.
+    PROVIDERS.muse = diskAdapter({ fetch: request, now: Date.now });
+
+    const toon = await capture(["--provider", "muse"]);
+    expect(toon).toContain(
+      'muse,all_models,0,unknown,exhausted_now,unknown,weekly,"2026-12-07T00:00:00.000Z"',
+    );
+    expect(toon).not.toContain("no_quota");
+    const tui = await capture(["--provider", "muse", "--tui", "--once"]);
+    expect(tui).toContain("exhausted now");
+    expect(tui).toMatch(/week.*0%.*4h 0m/);
+    const { providers } = JSON.parse(
+      await capture(["--provider", "muse", "--json"]),
+    ) as { providers: ProviderQuota[] };
+    expect(providers[0]?.quotaSemantics).toMatchObject({
+      status: "partial",
+      unresolvedWindowIds: ["five_hour"],
+      effectiveAvailability: [
+        {
+          scope: "all_models",
+          status: "known",
+          effectivePercentRemaining: 0,
+          limitingWindowIds: ["weekly"],
+          selection: {
+            status: "unknown",
+            unmeasurableWindowIds: ["five_hour"],
+          },
+        },
+      ],
+    });
+    expect(request).toHaveBeenCalledTimes(1);
+    for (const sentinel of [...SENTINELS, "SENTINEL-TIER-ID02"]) {
+      expect(toon + tui + JSON.stringify(providers)).not.toContain(sentinel);
+    }
+  });
+
+  it.each([undefined, "2026-12-06T20:00:00.000Z"])(
+    "does not infer current exhaustion from a lone zero with reset %s",
+    (resetsAt) => {
+      const report = withQuotaSemantics(
+        {
+          provider: "muse",
+          source: "api",
+          windows: [
+            {
+              id: "weekly",
+              label: "week",
+              kind: "weekly",
+              percentRemaining: 0,
+              resetsAt,
+            },
+          ],
+          state: { status: "fresh", stale: false },
+        },
+        new Date(POWER_USAGE_EXHAUSTED_AT).toISOString(),
+      );
+      expect(report.quotaSemantics?.effectiveAvailability[0]).toMatchObject({
+        status: "unknown",
+        runway: { status: "unknown" },
+      });
+    },
+  );
 });
 
 describe("Muse usage not yet reported (#405)", () => {
