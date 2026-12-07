@@ -39,6 +39,11 @@ import {
   type PiXaiCredentialResolution,
 } from "./pi-xai-credential.js";
 import { withUsageFetchFailure } from "./usage-fetch-failure.js";
+import {
+  CursorAuthError,
+  RateLimitError as CursorRateLimitError,
+  fetchCursorUsage,
+} from "./cursor.js";
 
 const CONSUMER_QUOTA_URL =
   "https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig";
@@ -50,6 +55,16 @@ const RESPONSE_LIMIT_BYTES = 64 * 1024;
 const GRPC_MESSAGE_LIMIT_CHARS = 1_024;
 const EMPTY_GRPC_REQUEST = Uint8Array.from([0, 0, 0, 0, 0]);
 const GROK_SOURCE = "web" as const;
+/**
+ * Grok CLI 2.0 ("unified") signs in through a Cursor-account session stored
+ * as `cursor::session` in `~/.grok/auth.json`. Its plan is the Cursor-account
+ * plan, read through the same first-party dashboard RPCs as the Cursor
+ * provider. The attempt is named `grok-build`; the report's `source` is `api`,
+ * the published value for that dashboard reading.
+ */
+const GROK_BUILD_SOURCE = "grok-build" as const;
+const GROK_LABEL = "Grok";
+const GROK_BUILD_LABEL = "Grok Build";
 const PI_XAI_CREDENTIAL_SOURCE = "pi:xai";
 const GROK_CONSUMER_QUOTA_UNAVAILABLE_ERROR = "Grok consumer quota unavailable";
 const GROK_MODEL_AUTH_WITHOUT_QUOTA_ERROR =
@@ -77,6 +92,8 @@ type GrokCredentials = {
   expiresAt?: string;
   /** A first-party no-spend endpoint that accepts this credential surface. */
   modelProbeUrl?: string;
+  /** True for the Grok CLI 2.0 unified (Cursor-account) session. */
+  unified?: boolean;
 };
 
 type CliCredentialCandidate = {
@@ -96,13 +113,14 @@ type CredentialState =
 /** Opaque attempt payloads for the shared credential-selection loop. */
 type GrokAttemptCredential =
   | { kind: "cli"; credentials: GrokCredentials }
+  | { kind: "grok-build"; credentials: GrokCredentials }
   | { kind: "pi-credits"; credentials: GrokCredentials }
   | { kind: "pi-local" };
 
 type GrokAttemptOutcome =
   | Exclude<AttemptOutcome<NormalizedGrokQuota>, { kind: "transient" }>
   | (Extract<AttemptOutcome<NormalizedGrokQuota>, { kind: "transient" }> & {
-      operation: "consumer_quota" | "model_auth";
+      operation: "consumer_quota" | "grok_build_quota" | "model_auth";
     });
 
 type CredentialCandidate = GrokCredentials & {
@@ -135,6 +153,7 @@ type GrokAdviceEvidence = ProviderQuota & {
 };
 
 type NormalizedGrokQuota = {
+  plan?: string;
   account?: ProviderQuota["account"];
   windows: QuotaWindow[];
   credits?: ProviderQuota["credits"];
@@ -230,19 +249,26 @@ async function fetchQuotaWithDependencies(
     });
   }
 
-  const cliCandidates = candidates.filter(
-    (candidate) => candidate.source === GROK_SOURCE,
+  const cliCandidates = candidates.filter((candidate) =>
+    isGrokCliSource(candidate.source),
   );
   const piCandidates = candidates.filter(
     (candidate) => candidate.source === PI_XAI_CREDENTIAL_SOURCE,
   );
-  let consumerTransient = false;
+  // The quota surface whose read failed transiently; only a snapshot that
+  // same surface produced may stand in for it.
+  let transientQuotaSource: string | undefined;
   const attempt = async (
     candidate: SelectionCandidate<GrokAttemptCredential>,
   ) => {
     const outcome = await attemptGrokCandidate(candidate.credential);
     if (outcome.kind === "transient") {
-      consumerTransient = outcome.operation === "consumer_quota";
+      transientQuotaSource =
+        outcome.operation === "consumer_quota"
+          ? GROK_SOURCE
+          : outcome.operation === "grok_build_quota"
+            ? GROK_BUILD_SOURCE
+            : undefined;
     }
     return outcome;
   };
@@ -295,14 +321,17 @@ async function fetchQuotaWithDependencies(
       result.refreshable === true &&
       result.outcome === "rejected",
   );
+  const label = hasUnifiedLogin(cliState) ? GROK_BUILD_LABEL : GROK_LABEL;
 
   if (selection.outcome === "quota" && selection.result) {
     const quota = selection.result;
     return withAuthStatus(
       successProvider({
         provider: "grok",
-        label: "Grok",
-        source: GROK_SOURCE,
+        label,
+        source:
+          selection.winner?.source === GROK_BUILD_SOURCE ? "api" : GROK_SOURCE,
+        plan: quota.plan,
         account: quota.account,
         windows: quota.windows,
         credits: quota.credits,
@@ -324,7 +353,9 @@ async function fetchQuotaWithDependencies(
     // Valid model auth (CLI and/or Pi) without consumer windows is not logout.
     const cached = readCachedProvider("grok");
     const stale =
-      cached?.source === GROK_SOURCE && consumerTransient
+      transientQuotaSource !== undefined &&
+      cached !== undefined &&
+      cachedQuotaSource(cached) === transientQuotaSource
         ? staleFromCache(
             cached,
             transientError ?? GROK_CONSUMER_QUOTA_UNAVAILABLE_ERROR,
@@ -342,7 +373,7 @@ async function fetchQuotaWithDependencies(
     return withAuthStatus(
       failedProvider({
         provider: "grok",
-        label: "Grok",
+        label,
         status: retryAfter
           ? "rate_limited"
           : transientError !== undefined
@@ -374,8 +405,13 @@ async function fetchQuotaWithDependencies(
   }
 
   const cached = readCachedProvider("grok");
+  const cliQuotaSource = hasUnifiedLogin(cliState)
+    ? GROK_BUILD_SOURCE
+    : GROK_SOURCE;
   const stale = staleUnlessSignOut(
-    cached?.source === GROK_SOURCE ? cached : undefined,
+    cached !== undefined && cachedQuotaSource(cached) === cliQuotaSource
+      ? cached
+      : undefined,
     finalError,
     sourceNames(attempts),
     attempts,
@@ -389,7 +425,7 @@ async function fetchQuotaWithDependencies(
   return withAuthStatus(
     failedProvider({
       provider: "grok",
-      label: "Grok",
+      label,
       status: retryAfter
         ? "rate_limited"
         : grokStatusForAuthFailure(finalError, authStatus),
@@ -408,10 +444,12 @@ function cliCandidatesFor(
 ): SelectionCandidate<GrokAttemptCredential>[] {
   if (state.status !== "available" && state.status !== "expired") return [];
   return state.candidates.map((candidate) => ({
-    source: GROK_SOURCE,
+    source: candidate.credentials.unified ? GROK_BUILD_SOURCE : GROK_SOURCE,
     localState: candidate.localState,
     credential: {
-      kind: "cli" as const,
+      kind: candidate.credentials.unified
+        ? ("grok-build" as const)
+        : ("cli" as const),
       credentials: candidate.credentials,
     },
     ...(candidate.localState === "expired"
@@ -440,8 +478,39 @@ function shouldDelegateGrokCliRefresh(
   if (!isGrokCliOwnedStore()) return false;
   if (state.status !== "expired" && state.status !== "available") return false;
   if (selection.outcome !== "all_rejected") return false;
+  // `grok models` is established only for the x.ai OIDC session; the unified
+  // Cursor-account session gets no delegate.
   return selection.results.some(
-    (result) => result.refreshable === true && result.outcome === "rejected",
+    (result) =>
+      result.source === GROK_SOURCE &&
+      result.refreshable === true &&
+      result.outcome === "rejected",
+  );
+}
+
+/**
+ * Which quota surface produced a cached snapshot. A unified snapshot has the
+ * dashboard `api` source and names its `grok-build` attempt; a legacy `api`
+ * billing-proxy snapshot names neither surface and is never served.
+ */
+function cachedQuotaSource(cached: ProviderQuota): string | undefined {
+  if (cached.source === GROK_SOURCE) return GROK_SOURCE;
+  if (
+    cached.source === "api" &&
+    cached.state.sourcesTried?.includes(GROK_BUILD_SOURCE)
+  )
+    return GROK_BUILD_SOURCE;
+  return undefined;
+}
+
+function isGrokCliSource(source: string): boolean {
+  return source === GROK_SOURCE || source === GROK_BUILD_SOURCE;
+}
+
+function hasUnifiedLogin(state: CredentialState): boolean {
+  return (
+    (state.status === "available" || state.status === "expired") &&
+    state.candidates.some((candidate) => candidate.credentials.unified)
   );
 }
 
@@ -506,6 +575,9 @@ function mergeIndependentSelections<R>(
 async function attemptGrokCandidate(
   payload: GrokAttemptCredential,
 ): Promise<GrokAttemptOutcome> {
+  if (payload.kind === "grok-build") {
+    return attemptGrokBuildCandidate(payload.credentials);
+  }
   if (payload.kind === "cli" || payload.kind === "pi-credits") {
     try {
       const quota = await fetchGrokConsumerQuota(payload.credentials);
@@ -541,6 +613,51 @@ async function attemptGrokCandidate(
   }
   // Pi API keys authenticate xAI model calls, not grok.com consumer credits.
   return { kind: "live_no_quota" };
+}
+
+/**
+ * The unified session is a Cursor-account session, so its plan windows come
+ * from the same read-only Cursor dashboard reading the Cursor provider makes.
+ * Only an HTTP 401/403 from that reading is a definitive rejection.
+ */
+async function attemptGrokBuildCandidate(
+  credentials: GrokCredentials,
+): Promise<GrokAttemptOutcome> {
+  try {
+    const usage = await fetchCursorUsage({
+      accessToken: credentials.key,
+      email: credentials.email,
+    });
+    return {
+      kind: "quota",
+      result: {
+        plan: usage.plan,
+        account: usage.account,
+        windows: usage.windows,
+        credits: usage.credits,
+        refreshedAt: usage.refreshedAt,
+      },
+    };
+  } catch (error) {
+    if (error instanceof CursorAuthError) {
+      return { kind: "rejected", error: GROK_SIGN_IN_REQUIRED_ERROR };
+    }
+    if (error instanceof CursorRateLimitError) {
+      return {
+        kind: "transient",
+        error: "Grok quota endpoint rate limited",
+        retryAfter: error.retryAfter,
+        operation: "grok_build_quota",
+      };
+    }
+    return {
+      kind: "transient",
+      error: isAbortError(error)
+        ? "Grok quota request timed out"
+        : "Grok quota unavailable",
+      operation: "grok_build_quota",
+    };
+  }
 }
 
 /**
@@ -657,12 +774,12 @@ function appendGrokCliAttempt(
     selection: CredentialSelection<NormalizedGrokQuota>;
   },
 ): void {
-  const cliResults = pass.selection.results.filter(
-    (result) => result.source === GROK_SOURCE,
+  const cliResults = pass.selection.results.filter((result) =>
+    isGrokCliSource(result.source),
   );
   const quotaResult = cliResults.find((result) => result.outcome === "quota");
   if (quotaResult) {
-    attempts.push({ source: GROK_SOURCE, status: "success" });
+    attempts.push({ source: quotaResult.source, status: "success" });
     return;
   }
   const liveResult = cliResults.find(
@@ -670,7 +787,7 @@ function appendGrokCliAttempt(
   );
   if (liveResult) {
     attempts.push({
-      source: GROK_SOURCE,
+      source: liveResult.source,
       status: "skipped",
       error: MODEL_AUTH_PROBE_LIVE,
       credentialPresent: true,
@@ -684,7 +801,7 @@ function appendGrokCliAttempt(
     [...cliResults].reverse().find((result) => result.outcome === "rejected");
   if (cliResult) {
     attempts.push({
-      source: GROK_SOURCE,
+      source: cliResult.source,
       status: "failed",
       error: cliResult.error,
     });
@@ -747,7 +864,7 @@ function classifyGrokAuthStatus(
       piResult?.outcome === "live_no_quota");
   const cliUsable = selection.results.some(
     (result) =>
-      result.source === GROK_SOURCE &&
+      isGrokCliSource(result.source) &&
       (result.outcome === "live_no_quota" ||
         (result.localState === "valid" && result.outcome !== "rejected")),
   );
@@ -1328,6 +1445,7 @@ function extractCredentialState(
       modelProbeUrl: isOfficialGrokBuildOidc(candidate)
         ? GROK_BUILD_MODELS_URL
         : undefined,
+      ...(isGrokBuildUnifiedCandidate(candidate) ? { unified: true } : {}),
     },
     localState: isExpired(candidate.expiresAt)
       ? ("expired" as const)
@@ -1400,6 +1518,11 @@ function selectedCredentialCandidates(
   data: Record<string, unknown>,
 ): CredentialCandidate[] {
   const candidates = credentialCandidates(data);
+  // Grok CLI 2.0 signs in only through the unified session and stops
+  // refreshing any older x.ai entry it leaves behind, so that leftover is
+  // neither a quota source nor a reason to advise a refresh.
+  const unifiedCandidates = candidates.filter(isGrokBuildUnifiedCandidate);
+  if (unifiedCandidates.length > 0) return unifiedCandidates;
   const sessionCandidates = candidates.filter(isGrokSessionCandidate);
   if (sessionCandidates.length > 0) return sessionCandidates;
   return candidates.filter((candidate) => !isGrokApiKeyCandidate(candidate));
@@ -1462,6 +1585,24 @@ function isGrokSessionCandidate(candidate: CredentialCandidate): boolean {
   if (scope.host === "accounts.x.ai" && scope.path.startsWith("/sign-in"))
     return true;
   return scope.host === "grok.com" || scope.host === "www.grok.com";
+}
+
+/**
+ * The Grok CLI 2.0 unified login: a `cursor::<name>` entry (observed as
+ * `cursor::session`) or an entry whose OIDC issuer is Cursor's.
+ */
+function isGrokBuildUnifiedCandidate(candidate: CredentialCandidate): boolean {
+  if (isGrokApiKeyCandidate(candidate)) return false;
+  if (/^cursor::/i.test(candidate.scope ?? "")) return true;
+  const issuer = parseScope(
+    stringValue(candidate.raw.oidc_issuer) ??
+      stringValue(candidate.raw.oidcIssuer),
+  )?.host;
+  return (
+    issuer === "cursor.com" ||
+    issuer?.endsWith(".cursor.com") === true ||
+    issuer?.endsWith(".cursor.sh") === true
+  );
 }
 
 function isOfficialGrokBuildOidc(candidate: CredentialCandidate): boolean {
