@@ -593,7 +593,7 @@ Consumers must honor the schema version; a legacy keyless row means the single s
 
 Account collection is shared in `src/providers/accounts.ts`.
 Adapters can implement `ProviderAdapter.discoverAccounts` with stable keys and bound quota/auth readers; collection preserves each account's success or failure.
-Codex Pi sibling entries are the first discovery implementation on this tree, opt-in Claude profiles the second, opt-in claude-swap accounts the third, and OpenCode Go keys the fourth.
+The Codex adapter implements discovery over Pi sibling entries and opt-in `QUOTA_AXI_CODEX_HOMES` home lanes, the Claude adapter over opt-in profile and claude-swap lanes, and the OpenCode Go adapter over one lane per distinct credential.
 Other adapters retain their existing source-selection behavior.
 
 ## Output Model
