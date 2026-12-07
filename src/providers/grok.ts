@@ -325,12 +325,12 @@ async function fetchQuotaWithDependencies(
 
   if (selection.outcome === "quota" && selection.result) {
     const quota = selection.result;
+    const grokBuildAnswered = selection.winner?.source === GROK_BUILD_SOURCE;
     return withAuthStatus(
       successProvider({
         provider: "grok",
-        label,
-        source:
-          selection.winner?.source === GROK_BUILD_SOURCE ? "api" : GROK_SOURCE,
+        label: grokBuildAnswered ? GROK_BUILD_LABEL : GROK_LABEL,
+        source: grokBuildAnswered ? "api" : GROK_SOURCE,
         plan: quota.plan,
         account: quota.account,
         windows: quota.windows,

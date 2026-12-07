@@ -3415,6 +3415,37 @@ describe("Grok Build unified login", () => {
     expect(serialized).not.toContain("leftover-xai-token-fixture");
   });
 
+  it("keeps the Grok name when Pi consumer credits answer after the dashboard rejects the unified session", async () => {
+    writeUnifiedAuth();
+    writeValidPiXaiOauth();
+    const fetchMock = vi.fn(async (url: string) =>
+      url.startsWith(CURSOR_DASHBOARD_URL)
+        ? new Response("{}", { status: 401 })
+        : grpcResponse(consumerPayload()),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchQuota({
+      allowKeychainPrompt: false,
+      refreshCredentials: false,
+    });
+
+    expect(result).toMatchObject({
+      provider: "grok",
+      label: "Grok",
+      source: "web",
+      state: { status: "fresh" },
+    });
+    expect(result.attempts).toEqual([
+      {
+        source: "grok-build",
+        status: "failed",
+        error: "Grok sign-in required",
+      },
+      { source: "pi:xai", status: "success", credentialPresent: true },
+    ]);
+  });
+
   it("applies the Cursor-account window semantics under the Grok Build name", async () => {
     writeUnifiedAuth();
     stubCursorDashboard();
