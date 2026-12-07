@@ -1589,20 +1589,11 @@ function isGrokSessionCandidate(candidate: CredentialCandidate): boolean {
 
 /**
  * The Grok CLI 2.0 unified login: a `cursor::<name>` entry (observed as
- * `cursor::session`) or an entry whose OIDC issuer is Cursor's.
+ * `cursor::session`).
  */
 function isGrokBuildUnifiedCandidate(candidate: CredentialCandidate): boolean {
   if (isGrokApiKeyCandidate(candidate)) return false;
-  if (/^cursor::/i.test(candidate.scope ?? "")) return true;
-  const issuer = parseScope(
-    stringValue(candidate.raw.oidc_issuer) ??
-      stringValue(candidate.raw.oidcIssuer),
-  )?.host;
-  return (
-    issuer === "cursor.com" ||
-    issuer?.endsWith(".cursor.com") === true ||
-    issuer?.endsWith(".cursor.sh") === true
-  );
+  return /^cursor::/i.test(candidate.scope ?? "");
 }
 
 function isOfficialGrokBuildOidc(candidate: CredentialCandidate): boolean {

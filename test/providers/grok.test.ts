@@ -3307,7 +3307,6 @@ function writeUnifiedAuth(
       "cursor::session": {
         key: options.sessionKey ?? "unified-session-token-fixture",
         auth_mode: "oidc",
-        oidc_issuer: "https://cursor.com",
         user_id: "user-fixture",
         email: null,
         // Deliberately not a token fixture. Only field presence is observable.
