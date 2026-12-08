@@ -107,6 +107,48 @@ function claudeProfileContextId(
     .digest("hex");
 }
 
+/**
+ * The identity a reading taken with a mapped Keychain token is cached under:
+ * the profile, the item the user mapped, and a one-way digest of the token
+ * that answered. A different token in the same item is a different identity,
+ * so a snapshot is never served for a credential that did not produce it. The
+ * token never leaves this helper and cannot be recovered from the result.
+ */
+export function claudeKeychainTokenContextId(
+  profile: ReturnType<typeof claudeProfileLocations>,
+  service: string,
+  account: string,
+  token: string,
+): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        "claude-keychain-token-v1",
+        resolve(profile.configDir),
+        service,
+        account,
+        createHash("sha256").update(token).digest("hex"),
+      ]),
+    )
+    .digest("hex");
+}
+
+/** Non-secret proof scoped to one mapped Claude token Keychain item. */
+export function claudeTokenKeychainAccessMarkerPath(
+  service: string,
+  account: string,
+): string {
+  const suffix = createHash("sha256")
+    .update(JSON.stringify([service, account]))
+    .digest("hex");
+  return join(cacheDirPath(), `claude-token-keychain-access-granted-${suffix}`);
+}
+
+/** Path of the Claude vendor back-off ledger, beside the quota cache. */
+export function claudeVendorBackoffLedgerPath(): string {
+  return join(cacheDirPath(), "claude-vendor-backoff.json");
+}
+
 // The grant is per Keychain item, so the marker is keyed by the service the
 // value read will name, which already encodes any explicit profile directory.
 export function claudeKeychainAccessMarkerPath(

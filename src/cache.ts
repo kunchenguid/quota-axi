@@ -182,6 +182,32 @@ function claudeReadingContextId(provider: ProviderQuota): string {
   );
 }
 
+/**
+ * Marks a Claude reading taken with a mapped Keychain token. Its context is a
+ * one-way digest of the token that answered, so - unlike a reading taken with
+ * the presence-only environment token - its snapshot can be attributed to the
+ * credential that produced it. That is what lets a native-inference reading
+ * (`source: cli`) from such a token be cached and served stale.
+ */
+const CLAUDE_TOKEN_SCOPED = Symbol("claudeTokenScoped");
+
+type ClaudeTokenScopedQuota = ProviderQuota & {
+  [CLAUDE_TOKEN_SCOPED]?: true;
+};
+
+export function stampClaudeTokenReading(
+  provider: ProviderQuota,
+  contextId: string,
+): void {
+  stampClaudeReadingContext(provider, contextId);
+  (provider as ClaudeTokenScopedQuota)[CLAUDE_TOKEN_SCOPED] = true;
+}
+
+/** Whether a mapped-token read already stamped this reading's own context. */
+export function isClaudeTokenReading(provider: ProviderQuota): boolean {
+  return (provider as ClaudeTokenScopedQuota)[CLAUDE_TOKEN_SCOPED] === true;
+}
+
 function codexAccountContextId(accountId?: string): string | undefined {
   return accountId
     ? createHash("sha256")
@@ -769,7 +795,8 @@ function reuseStampsFor(
 function isCacheExcluded(provider: ProviderQuota): boolean {
   return (
     (provider.provider === "claude" || provider.provider === "copilot") &&
-    provider.source === "cli"
+    provider.source === "cli" &&
+    !isClaudeTokenReading(provider)
   );
 }
 

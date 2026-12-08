@@ -17,7 +17,9 @@ import {
 } from "./cache.js";
 import { delimiter } from "node:path";
 import {
+  CLAUDE_KEYCHAIN_TOKENS_ENV,
   CLAUDE_PROFILES_ENV,
+  claudeKeychainTokenSources,
   claudeListedProfiles,
 } from "./lib/claude-profile.js";
 import { CODEX_HOMES_ENV, codexListedHomes } from "./lib/codex-home.js";
@@ -619,12 +621,6 @@ async function inspectAuth(
     : reports;
 }
 
-/**
- * A relative `QUOTA_AXI_CLAUDE_PROFILES` entry fails the read, like a
- * malformed `QUOTA_AXI_MAX_AGE`, instead of being skipped: Claude Code hashes
- * the raw path to name its Keychain item, so quota-axi cannot guess which
- * directory was meant. `--profile-only` ignores the variable entirely.
- */
 function validateCodexHomes(
   providers: ProviderId[],
   profileOnly: boolean,
@@ -639,6 +635,14 @@ function validateCodexHomes(
   );
 }
 
+/**
+ * A relative `QUOTA_AXI_CLAUDE_PROFILES` entry fails the read, like a
+ * malformed `QUOTA_AXI_MAX_AGE`, instead of being skipped: Claude Code hashes
+ * the raw path to name its Keychain item, so quota-axi cannot guess which
+ * directory was meant. A `QUOTA_AXI_CLAUDE_KEYCHAIN_TOKENS` entry that does
+ * not parse fails the same way, because a credential source is never guessed.
+ * `--profile-only` ignores both variables entirely.
+ */
 function validateClaudeProfiles(
   providers: ProviderId[],
   options: ProviderOptions,
@@ -649,12 +653,24 @@ function validateClaudeProfiles(
   )
     return;
   const [invalid] = claudeListedProfiles()?.invalid ?? [];
-  if (invalid === undefined) return;
+  if (invalid !== undefined) {
+    throw new AxiError(
+      `${CLAUDE_PROFILES_ENV} entry ${JSON.stringify(invalid)} is not an absolute path`,
+      "VALIDATION_ERROR",
+      [
+        `List each Claude config directory as an absolute path, exactly as CLAUDE_CONFIG_DIR would name it, separated by "${delimiter}"`,
+      ],
+    );
+  }
+  // The entry is named by position only: a value pasted there by mistake may
+  // be a credential, and an error message is not a place to repeat one.
+  const [position] = claudeKeychainTokenSources()?.invalid ?? [];
+  if (position === undefined) return;
   throw new AxiError(
-    `${CLAUDE_PROFILES_ENV} entry ${JSON.stringify(invalid)} is not an absolute path`,
+    `${CLAUDE_KEYCHAIN_TOKENS_ENV} entry ${position} is not <config dir>=<service>/<account>`,
     "VALIDATION_ERROR",
     [
-      `List each Claude config directory as an absolute path, exactly as CLAUDE_CONFIG_DIR would name it, separated by "${delimiter}"`,
+      `Map each absolute Claude config directory once to a Keychain item by name, as <config dir>=<service>/<account>, separated by "${delimiter}"`,
     ],
   );
 }
