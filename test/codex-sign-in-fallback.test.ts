@@ -8,6 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * The card must name the account it shows, not the home that failed.
  */
 
+const EXPIRED_TOKEN = `e30.${Buffer.from('{"exp":1}').toString("base64url")}.x`;
+
 let root: string;
 
 beforeEach(() => {
@@ -29,7 +31,9 @@ beforeEach(() => {
       const token = (new Headers(init.headers).get("authorization") ?? "")
         .replace("Bearer ", "")
         .split("-")[0];
-      if (token === "rejected") return new Response(null, { status: 401 });
+      if (token === "rejected" || token === EXPIRED_TOKEN)
+        return new Response(null, { status: 401 });
+      if (token === "limited") return new Response(null, { status: 429 });
       return new Response(
         JSON.stringify({
           plan_type: "business",
@@ -62,12 +66,17 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function writeHome(name: string, token: string, accountId: string): void {
+function writeHome(
+  name: string,
+  token: string,
+  accountId: string,
+  extra: Record<string, string> = {},
+): void {
   mkdirSync(join(root, name), { recursive: true });
   writeFileSync(
     join(root, name, "auth.json"),
     JSON.stringify({
-      tokens: { access_token: token, account_id: accountId },
+      tokens: { access_token: token, account_id: accountId, ...extra },
     }),
   );
 }
@@ -161,6 +170,64 @@ describe("Codex default home that falls back to the Pi login", () => {
     expect(tui).not.toContain("Personal");
     expect(tui).toContain("default Codex home needs sign-in");
   });
+
+  it("says a refreshable token expired, not that a sign-in is needed", async () => {
+    writeHome("selected", EXPIRED_TOKEN, "acct-personal", {
+      refresh_token: "synthetic",
+    });
+    writeHome("work", "work-home", "acct-work");
+    writePiLogin("work-pi", "acct-work");
+
+    await run("--max-age", "5m");
+    for (const flags of [[], ["--max-age", "5m"]]) {
+      const tui = await run("--tui", "--once", ...flags);
+      expect(tui).toContain("codex · Work");
+      expect(tui).toContain("default Codex home token expired");
+      expect(tui).toContain("running codex renews it");
+      expect(tui).not.toContain("sign-in");
+      expect(tui).not.toContain("codex login");
+
+      const toon = await run(...flags);
+      expect(toon).toMatch(
+        /sign_in_fallback,"?default Codex home token expired · running codex renews it · reading from pi:openai-codex"?,codex\n/,
+      );
+      const json = JSON.parse(await run("--json", ...flags));
+      expect(json.providers[0].state.signInFallback).toEqual({
+        sameAccount: false,
+        tokenExpired: true,
+      });
+    }
+  });
+
+  it("drops the cached notice when the renewed login is only rate limited", async () => {
+    writeHome("selected", "rejected-personal", "acct-personal");
+    writeHome("work", "other-home", "acct-other");
+    writePiLogin("work-pi", "acct-work");
+    await run();
+    writeHome("selected", "limited-home", "acct-work");
+
+    const json = JSON.parse(await run("--json"));
+    const tui = await run("--tui", "--once");
+
+    expect(json.providers[0].state.status).toBe("stale");
+    expect(json.providers[0].state.signInFallback).toBeUndefined();
+    expect(tui).toContain("codex · Personal");
+    expect(tui).not.toContain("needs sign-in");
+  });
+
+  it.each(["missing", "without a token"])(
+    "claims nothing about a default home login that is %s",
+    async (home) => {
+      if (home !== "missing") writeHome("selected", "", "acct-personal");
+      writeHome("work", "other-home", "acct-other");
+      writePiLogin("work-pi", "acct-work");
+
+      const json = JSON.parse(await run("--json", "--full"));
+
+      expect(json.providers[0].source).toBe("pi:openai-codex");
+      expect(json.providers[0].state.signInFallback).toBeUndefined();
+    },
+  );
 
   it("says nothing when the default home answers", async () => {
     writeHome("selected", "personal-home", "acct-personal");

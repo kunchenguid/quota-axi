@@ -1107,11 +1107,13 @@ function normalizeCachedProvider(
   if (refreshedAt) snapshot.state.refreshedAt = refreshedAt;
   if (untrustedWindowIds)
     snapshot.state.untrustedWindowIds = untrustedWindowIds;
-  const sameAccount = booleanValue(
-    objectValue(state.signInFallback)?.sameAccount,
-  );
+  const signInFallback = objectValue(state.signInFallback);
+  const sameAccount = booleanValue(signInFallback?.sameAccount);
   if (sameAccount !== undefined)
-    snapshot.state.signInFallback = { sameAccount };
+    snapshot.state.signInFallback = {
+      sameAccount,
+      ...(signInFallback?.tokenExpired === true ? { tokenExpired: true } : {}),
+    };
   if (credits) snapshot.credits = credits;
   const subscription = stringValue(data.subscription);
   if (subscription && CREDENTIAL_CONTEXT_ID.test(subscription))

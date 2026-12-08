@@ -410,12 +410,13 @@ export type ProviderQuota = {
      */
     reused?: true;
     /**
-     * Codex only: the selected home's own login did not answer, so this
-     * reading comes from the Pi login in `source` and that home needs a
-     * sign-in. `sameAccount` is false unless both logins store the same
+     * Codex only: the endpoint refused the selected home's own login, so this
+     * reading comes from the Pi login. That home needs a sign-in, unless
+     * `tokenExpired` is set: then its access token expired and running `codex`
+     * renews it. `sameAccount` is false unless both logins store the same
      * account id, so a name configured for the home must not label this reading.
      */
-    signInFallback?: { sameAccount: boolean };
+    signInFallback?: { sameAccount: boolean; tokenExpired?: true };
   };
   attempts?: SourceAttempt[];
   /**

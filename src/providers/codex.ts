@@ -780,7 +780,7 @@ async function fetchQuotaWithDependencies(
   if (oauthSelection.outcome === "transient") {
     // The request failed, not the credential, so a sibling credential is not
     // consulted: it would answer a question this run never got to ask.
-    return codexFailureReport(
+    const report = codexFailureReport(
       oauthSelection.transientError ?? finalError,
       oauthSelection.retryAfter,
       attempts,
@@ -788,6 +788,8 @@ async function fetchQuotaWithDependencies(
       laneCacheKey,
       accountIds,
     );
+    delete report.state.signInFallback;
+    return report;
   }
   const nativeCredentialRejected = oauthSelection.outcome === "all_rejected";
   if (oauthSelection.outcome === "all_rejected") {
@@ -854,16 +856,12 @@ async function fetchQuotaWithDependencies(
       }
     }
 
-    // A Pi answer stands in for the home's own login when that login exists
-    // and did not answer, or when listed homes make the empty home a lane of
-    // its own. A Pi-only setup has no home to sign in to.
-    const standsIn =
-      credentialState.status !== "missing" || codexListedHomes() !== undefined;
     const markFallback = (report: ProviderQuota): ProviderQuota => {
-      if (standsIn) {
+      if (nativeCredentialRejected) {
         report.state.signInFallback = {
           sameAccount:
             nativeAccountId !== undefined && nativeAccountId === piAccountId,
+          ...(oauthSelection.refreshable ? { tokenExpired: true } : {}),
         };
       }
       return report;

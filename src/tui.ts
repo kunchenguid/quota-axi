@@ -970,8 +970,13 @@ function cardNotes(provider: ProviderQuota, generatedAtMs: number): string[] {
   const notes: string[] = [];
   const fallback = provider.state.signInFallback;
   if (fallback) {
-    notes.push("default Codex home needs sign-in", "fell back to the Pi login");
-    notes.push("run: codex login");
+    notes.push(
+      fallback.tokenExpired
+        ? "default Codex home token expired"
+        : "default Codex home needs sign-in",
+      "fell back to the Pi login",
+      fallback.tokenExpired ? "running codex renews it" : "run: codex login",
+    );
   }
   if (provider.state.status === "stale") {
     notes.push(
