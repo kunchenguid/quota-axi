@@ -217,7 +217,6 @@ describe("multi-device report", () => {
     expect(result.stdout).toMatch(/╭─ ● zai · me@ · Desktop ─+ Pro Plan/);
     expect(result.stdout).toMatch(/╭─ ○ zai · Laptop ─+/);
     expect(result.stdout).toMatch(/╭─ ○ Server ─+ device offline/);
-    // The reason wraps inside the card, beside the other column.
     // The reason wraps inside the card.
     expect(result.stdout).toContain("ssh: connect to host server port");
     expect(result.stdout).toMatch(/Connection refused/);

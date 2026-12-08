@@ -147,6 +147,7 @@ describe("readRemoteDevices", () => {
       },
       garbage: ok("<html>not json</html>"),
       noJson: ok("", 0),
+      newer: ok(remoteJson([row("codex")], { schemaVersion: 7 })),
       spawn: {
         stdout: "",
         stderr: "",
@@ -179,13 +180,14 @@ describe("readRemoteDevices", () => {
     );
 
     expect(errors).toEqual({
-      desktop: "timed out after 30s",
+      desktop: "timed out after 15s",
       buildbox: "ssh: Could not resolve hostname buildbox [31m: no such host",
       refused: "ssh: Permission denied (publickey).",
-      missing: "quota-axi is not installed on that device",
+      missing: "quota-axi not found on that device's non-interactive ssh PATH",
       broken: "quota-axi exited 2: boom",
       garbage: "reply was not quota-axi JSON",
       noJson: "reply was not quota-axi JSON",
+      newer: "quota-axi report schema 7 is not supported",
       spawn: "ssh could not start: spawn ssh ENOENT",
       throws: "ssh failed: kaboom",
       bad: "invalid_config: missing label",
@@ -244,6 +246,34 @@ describe("parseRemoteReport", () => {
     expect(report?.help).toEqual(["Run this"]);
   });
 
+  it.each([
+    ["a null window", { windows: [null] }],
+    ["a window without a label", { windows: [{ id: "weekly" }] }],
+    ["semantics without scopes", { quotaSemantics: { status: "known" } }],
+    [
+      "a scope whose bounds are not a list",
+      {
+        quotaSemantics: {
+          status: "known",
+          effectiveAvailability: [
+            { scope: "all_models", status: "known", boundedBy: "weekly" },
+          ],
+        },
+      },
+    ],
+    [
+      "degraded sources that are not a list",
+      { state: { status: "fresh", stale: false, degradedSources: {} } },
+    ],
+    ["null credit balances", { credits: { balances: [null] } }],
+    ["a plan that is not text", { plan: 7 }],
+  ])("drops only the row with %s", (_name, extra) => {
+    const report = parseRemoteReport(
+      remoteJson([row("claude", extra), row("codex")]),
+    );
+    expect(report?.providers.map((p) => p.provider)).toEqual(["codex"]);
+  });
+
   it("names lanes by the remote's label, else the email name", () => {
     const report = parseRemoteReport(
       remoteJson([
@@ -289,7 +319,7 @@ describe("mergeDeviceReadings", () => {
         providers: [row("codex")] as unknown as ProviderQuota[],
         help: ["Run `quota-axi --allow-keychain-prompt`"],
       },
-      { device: "Server", status: "offline", error: "timed out after 30s" },
+      { device: "Server", status: "offline", error: "timed out after 15s" },
     ]);
 
     expect(merged.providers.map((p) => [p.provider, p.device])).toEqual([
@@ -299,7 +329,7 @@ describe("mergeDeviceReadings", () => {
     expect(merged.devices).toEqual([
       { device: "Laptop", status: "ok" },
       { device: "Desktop", status: "ok" },
-      { device: "Server", status: "offline", error: "timed out after 30s" },
+      { device: "Server", status: "offline", error: "timed out after 15s" },
     ]);
     expect(merged.schemaVersion).toBe(5);
     expect(merged.help).toEqual([
