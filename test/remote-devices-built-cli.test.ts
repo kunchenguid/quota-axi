@@ -88,7 +88,7 @@ function builtCli(): {
   writeFileSync(
     join(bin, "ssh"),
     `#!/bin/sh
-echo "$@" >> "${join(root, "ssh.log")}"
+printf '%s\\n' "$*" >> "${join(root, "ssh.log")}"
 for argument in "$@"; do target=$command; command=$argument; done
 case "$target" in
   desktop) cat "${join(root, "desktop.json")}" ;;
