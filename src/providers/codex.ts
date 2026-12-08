@@ -108,6 +108,9 @@ type CodexAttemptCredential = {
   credentials: CodexCredentials;
 };
 
+/** The endpoint refused the selected home's login in this run. */
+type CodexHomeRefusal = { tokenExpired?: true };
+
 type NormalizedCodexQuota = {
   plan?: string;
   account?: ProviderQuota["account"];
@@ -780,7 +783,7 @@ async function fetchQuotaWithDependencies(
   if (oauthSelection.outcome === "transient") {
     // The request failed, not the credential, so a sibling credential is not
     // consulted: it would answer a question this run never got to ask.
-    const report = codexFailureReport(
+    return codexFailureReport(
       oauthSelection.transientError ?? finalError,
       oauthSelection.retryAfter,
       attempts,
@@ -788,10 +791,13 @@ async function fetchQuotaWithDependencies(
       laneCacheKey,
       accountIds,
     );
-    delete report.state.signInFallback;
-    return report;
   }
   const nativeCredentialRejected = oauthSelection.outcome === "all_rejected";
+  const homeRefusal: CodexHomeRefusal | undefined = nativeCredentialRejected
+    ? oauthSelection.refreshable
+      ? { tokenExpired: true }
+      : {}
+    : undefined;
   if (oauthSelection.outcome === "all_rejected") {
     finalError = oauthSelection.refreshable
       ? CODEX_ACCESS_TOKEN_EXPIRED
@@ -857,11 +863,11 @@ async function fetchQuotaWithDependencies(
     }
 
     const markFallback = (report: ProviderQuota): ProviderQuota => {
-      if (nativeCredentialRejected) {
+      if (homeRefusal) {
         report.state.signInFallback = {
           sameAccount:
             nativeAccountId !== undefined && nativeAccountId === piAccountId,
-          ...(oauthSelection.refreshable ? { tokenExpired: true } : {}),
+          ...homeRefusal,
         };
       }
       return report;
@@ -952,6 +958,7 @@ async function fetchQuotaWithDependencies(
     oauthCandidates.length === 0 && piCredentialTried
       ? PI_CODEX_BUILTIN_ID
       : CODEX_HOME_ACCOUNT_KEY,
+    homeRefusal,
   );
 }
 
@@ -1047,7 +1054,9 @@ function codexSuccessReport(
  * still store, so a snapshot without a matching stored identity is not served
  * back as this account's stale windows. `credentialKey` is the key of the
  * credential this failed reading speaks for; a stale reading instead names the
- * key of the credential that produced its cached snapshot.
+ * key of the credential that produced its cached snapshot. A cached
+ * `signInFallback` is served only with `homeRefusal`, this run's own verdict
+ * on the home login.
  */
 function codexFailureReport(
   error: string,
@@ -1057,6 +1066,7 @@ function codexFailureReport(
   accountKey?: string,
   accountIds: readonly string[] = [],
   credentialKey = codexCredentialKey(source) ?? CODEX_HOME_ACCOUNT_KEY,
+  homeRefusal?: CodexHomeRefusal,
 ): ProviderQuota {
   const softExpiry = error === CODEX_ACCESS_TOKEN_EXPIRED;
   if (error === CODEX_SIGN_IN_REQUIRED && accountIds.length > 0) {
@@ -1078,10 +1088,19 @@ function codexFailureReport(
     },
   );
   if (stale) {
+    const { signInFallback, ...state } = stale.state;
     return {
       ...stale,
       state: {
-        ...stale.state,
+        ...state,
+        ...(signInFallback && homeRefusal
+          ? {
+              signInFallback: {
+                sameAccount: signInFallback.sameAccount,
+                ...homeRefusal,
+              },
+            }
+          : {}),
         ...(softExpiry ? { authStatus: "expired_refreshable" as const } : {}),
       },
       accountKeys: [codexCredentialKey(cached?.source) ?? credentialKey],

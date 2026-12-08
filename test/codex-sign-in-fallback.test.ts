@@ -81,7 +81,11 @@ function writeHome(
   );
 }
 
-function writePiLogin(token: string, accountId: string): void {
+function writePiLogin(
+  token: string,
+  accountId: string,
+  extra: Record<string, unknown> = {},
+): void {
   mkdirSync(join(root, "pi"), { recursive: true });
   writeFileSync(
     join(root, "pi", "auth.json"),
@@ -91,6 +95,7 @@ function writePiLogin(token: string, accountId: string): void {
         access: token,
         accountId,
         expires: Date.now() + 3_600_000,
+        ...extra,
       },
     }),
   );
@@ -212,6 +217,55 @@ describe("Codex default home that falls back to the Pi login", () => {
     expect(json.providers[0].state.status).toBe("stale");
     expect(json.providers[0].state.signInFallback).toBeUndefined();
     expect(tui).toContain("codex · Personal");
+    expect(tui).not.toContain("needs sign-in");
+  });
+
+  it.each([
+    ["rate limited", "limited-pi", {}],
+    [
+      "expired",
+      EXPIRED_TOKEN,
+      { expires: Date.now() - 60_000, refresh: "synthetic" },
+    ],
+  ])(
+    "drops the cached notice when the home login is gone and Pi is %s",
+    async (_case, token, extra) => {
+      writeHome("selected", "rejected-personal", "acct-personal");
+      writeHome("work", "other-home", "acct-other");
+      writePiLogin("work-pi", "acct-work");
+      await run();
+      rmSync(join(root, "selected", "auth.json"));
+      writePiLogin(token, "acct-work", extra);
+
+      const json = JSON.parse(await run("--json"));
+
+      expect(json.providers[0].state.status).toBe("stale");
+      expect(json.providers[0].state.signInFallback).toBeUndefined();
+    },
+  );
+
+  it("restates a cached notice from the current refusal", async () => {
+    writeHome("selected", "rejected-personal", "acct-personal");
+    writeHome("work", "other-home", "acct-other");
+    writePiLogin("work-pi", "acct-work");
+    await run();
+    writeHome("selected", EXPIRED_TOKEN, "acct-personal", {
+      refresh_token: "synthetic",
+    });
+    writePiLogin(EXPIRED_TOKEN, "acct-work", {
+      expires: Date.now() - 60_000,
+      refresh: "synthetic",
+    });
+
+    const json = JSON.parse(await run("--json"));
+    const tui = await run("--tui", "--once");
+
+    expect(json.providers[0].state).toMatchObject({
+      status: "stale",
+      authStatus: "expired_refreshable",
+      signInFallback: { sameAccount: false, tokenExpired: true },
+    });
+    expect(tui).toContain("codex · Pi login");
     expect(tui).not.toContain("needs sign-in");
   });
 
