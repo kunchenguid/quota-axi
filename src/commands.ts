@@ -28,7 +28,6 @@ import { createModelsResponse, MODEL_CATALOG_PROVIDER_IDS } from "./models.js";
 import { providerPresence } from "./lib/source-attempts.js";
 import {
   ACCOUNT_LABELS_ENV,
-  isRemoteNotSetUp,
   mergeDeviceReadings,
   readRemoteDevices,
   remotesEnabled,
@@ -319,26 +318,13 @@ async function quotaTuiReport(
   // providers that are not set up fold into one line until `a` or --all.
   let showNotSetUp = flags.all || flags.explicitProviders;
   let notSetUp = 0;
-  const frame = (full: QuotaAxiResponse): string => {
-    // Another device's not-set-up providers fold away with the rest of them:
-    // they are drawn only while not-set-up cards are expanded, and they are
-    // counted so `a` is offered even when only a remote has any.
-    const folded = (provider: ProviderQuota): boolean =>
-      devices !== undefined &&
-      !showNotSetUp &&
-      isRemoteNotSetUp(provider, devices.config.localLabel);
-    const response = {
-      ...full,
-      providers: full.providers.filter((provider) => !folded(provider)),
-    };
-    const hiddenRemote = full.providers.length - response.providers.length;
+  const frame = (response: QuotaAxiResponse): string => {
     // Presence reads the source attempts, which redaction removes, so it is
     // derived from the complete model before the renderer sees the report.
     const presence = response.providers.map((provider) =>
       lanePresence(provider, devices),
     );
-    notSetUp =
-      presence.filter((entry) => entry === "absent").length + hiddenRemote;
+    notSetUp = presence.filter((entry) => entry === "absent").length;
     // Redaction also removes the locator a lane label can be keyed by. This
     // device's labels name its own config directories, so a lane read on
     // another device keeps the name that came with it.
