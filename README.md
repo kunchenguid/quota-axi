@@ -20,7 +20,7 @@ It is data only: it never routes, recommends a provider, model, harness, credent
 
 - **Official sources** - quota-axi reads local provider auth sources and calls first-party quota, usage, billing, entitlement, local loopback, or read-only credential-liveness endpoints used by the local agents, or an opted-in [Magpie gateway](#magpie-subscription-accounts), with read-only CLI probes where applicable. Vendor-command boundaries and the explicit inference exception are documented under [Safety guarantees](#safety-guarantees).
 - **Local first** - native quota and auth reports run on the machine that holds the provider credentials and call first-party provider endpoints. The optional [Magpie gateway](#magpie-subscription-accounts) is an exception: configured subscription quota reads go to that gateway, which may run locally or remotely and retains ownership of the provider credentials.
-  The separate `update` command contacts npm only when the user runs it.
+  The separate `update` command contacts npm only when the user runs it, and ssh runs only when you list [other devices](#several-devices).
 - **Token efficient** - default stdout is compact TOON so agents spend fewer tokens parsing quota state, with `--json` available when a caller needs the normalized model.
 
 ## Quick Start
@@ -631,9 +631,9 @@ Each `ssh` value is one ssh destination: a host, `user@host`, or a `Host` alias 
 - `QUOTA_AXI_REMOTES=off` turns the multi-device read off for one run. The remote command sets it, so two machines that list each other cannot loop. `--profile-only`, `QUOTA_AXI_SNAPSHOT`, `auth`, and `models` stay local.
 - Once `remotes` is configured, every row carries a `device`. TOON adds a `device` column after `provider`, `--json` adds `device` to every provider row and a top-level `devices` list of `{device, status, error?}`, and each `--tui` card title ends with the device, for example `codex · Desktop`. Without `remotes` nothing changes: there is no `device` field and ssh is never run. Rows are not summed across devices, and each device's `selection` signal is its own.
 - A device that is offline, slow, refuses, has no `quota-axi`, or sends something that is not quota JSON of a supported schema version (5 or 6) appears once, never as a failure of the rest: a TOON `attention` row of kind `device_offline` with provider `device` and the reason, a `status: offline` entry in `--json`, and one `device offline` card in `--tui` that counts as needing attention. The local cards, and the exit code, are decided by this machine alone.
-- A provider that is not set up on another device folds away like one on this device: it is omitted from TOON, and `--tui` draws its card only while not-set-up cards are expanded (`a` or `--all`). The `--tui` header counts not-set-up providers on every device, and the folded footer names the device of each one, for example `grok (Desktop)`. `--full` and an explicit `--provider` show every row.
+- A provider that is not set up on another device folds away like one on this device: its rows there are omitted from TOON, whose omission line counts only providers set up on no device, and `--tui` draws its card only while not-set-up cards are expanded (`a` or `--all`). The `--tui` header counts not-set-up providers on every device, and the folded footer names the device of each one, for example `grok (Desktop)`. `--full` and an explicit `--provider` show every row.
 - A `remotes` entry that cannot be used (a bad `ssh` value, a missing or duplicate `label`) is reported as an offline device with `invalid_config` instead of being dropped silently. A missing, unreadable, or malformed file or setting configures nothing.
-- A remote card is named by the `tui.accountLabels` entry in that device's own config (`QUOTA_AXI_ACCOUNT_LABELS=1` asks it to send the names in `--json`). A remote that sends none, including an older build, names the card by the name part of the account email, such as `codex · me@ · Desktop`. The name is shown by `--tui` and kept in output only with `--full`.
+- A remote card is named by the `tui.accountLabels` entry in that device's own config (`QUOTA_AXI_ACCOUNT_LABELS=1` asks it to send the names in `--json`). A remote that sends none, including an older build, names the card by the name part of the account email, such as `codex · me@ · Desktop`. When two lanes of one provider on one device would show the same name, the later one starts with a number, such as `2 me@`. The name is shown by `--tui` and kept in output only with `--full`.
 - A remote's `remedy` or `run:` hint names a command to run on that device.
 
 ## Output Model
@@ -656,7 +656,7 @@ Default TOON is organized by the reading agent's decision rather than by quota-a
 | `exhaustion[]` | **Sparse.** One row per scope with a finite exhaustion point: `usableRunwaySeconds`, `projectedExhaustedAt`, `limitingWindowId`. `exhaustion[0]:` means nothing is projected to run out.                                                                                                                                |
 | `attention[]`  | **Sparse.** Every non-nominal fact: `provider`, optional `accountKey`, `scope`, `kind`, `detail`, `remedy`.                                                                                                                                                                                                             |
 
-A `quota[]` row whose `runway` is `projected_exhaustion` or `exhausted_now` has exactly one matching `exhaustion[]` row, joined on `provider` + `scope` (plus `accountKey` in an account-expanded report). A row with `through_reset` or `unknown` has none, by definition: `through_reset` deliberately has no deadline and `unknown` has none to state.
+A `quota[]` row whose `runway` is `projected_exhaustion` or `exhausted_now` has exactly one matching `exhaustion[]` row, joined on `provider` + `scope` (plus `accountKey` in an account-expanded report and `device` in a [multi-device report](#several-devices)). A row with `through_reset` or `unknown` has none, by definition: `through_reset` deliberately has no deadline and `unknown` has none to state.
 
 `attention[]` kinds:
 
@@ -675,13 +675,14 @@ A `quota[]` row whose `runway` is `projected_exhaustion` or `exhausted_now` has 
 | `unmeasurable`                                          | scope   | Headroom is known but a bound blocks `runway`, `spendPriority`, or both. `detail` names which.                                                                                                                                                                    |
 | `degraded_source`                                       | `all`   | A source was broken or unreadable while a sibling source answered: a superseded credential source, or Higgsfield's failed auxiliary `account transactions` / `generate list` read. `detail` is `<source> · <error>`. One row per source, only on a fresh reading. |
 | `reused`                                                | `all`   | A fresh reading was reused instead of asking the vendor again. `detail` is `last refreshed <refreshedAt>`. See [Fresh reuse](#fresh-reuse).                                                                                                                       |
+| `device_offline`                                        | `all`   | A configured remote device gave no reading. `provider` is `device` and `detail` is the reason. See [Several devices](#several-devices).                                                                                                                           |
 
 `remedy` carries `state.remedyCommand` when one exists, and situational agent-directed advice is still prepended to `help`.
 
 Two invariants hold for every report:
 
 - **Every requested provider appears at least once**, in `quota[]` or `attention[]`, except providers with positive evidence of absence, which default TOON omits and counts in a help line; `--full` and `--provider` name them. A provider that remains in the report with no `quota[]` row always states its `state.authStatus` - including a positive `usable` - as `(auth <status>)` in its `attention[]` detail. In an account-expanded report a provider is omitted only when every one of its lanes is absent.
-- **`quota[]` rows stay in provider-declaration order**, never sorted by any metric. A compact table with a `spendPriority` column must never read as a published ranking.
+- **`quota[]` rows stay in provider-declaration order**, never sorted by any metric. A [multi-device report](#several-devices) lists this device's rows first, then each remote's in config order. A compact table with a `spendPriority` column must never read as a published ranking.
 
 The omission help line sits after any situational advice and before the tier hint:
 
@@ -1228,7 +1229,7 @@ Providers with no established non-interactive rotation command stay read-only on
 ### Safety guarantees
 
 - Quota and auth HTTP requests go only to first-party provider usage, quota, billing, entitlement, or read-only credential-liveness endpoints with the user's local credentials; quota-axi's direct Antigravity requests stay on 127.0.0.1 loopback. The one exception is an opted-in [Magpie gateway](#magpie-subscription-accounts), which receives only its own gateway key and only read requests to its accounts and quotas endpoints.
-- Apart from a configured Magpie gateway, the user-initiated `update` command is the only outbound non-provider network surface, and it is not part of quota measurement.
+- Apart from a configured Magpie gateway, the only outbound non-provider network surfaces are the user-initiated `update` command, which is not part of quota measurement, and the opt-in [multi-device read](#several-devices) over ssh.
 - It sends credential values only to the first-party provider request they authenticate.
 - It never prints, logs, or caches credential values.
 - It never mints, rotates, or writes a credential, and never performs a refresh-token exchange. Credential renewal is always delegated to the vendor CLI that owns the store (see [Delegated credential refresh](#delegated-credential-refresh)). Muse is the one provider whose only quota read, the Muse CLI's own startup request, also returns an API key; that read is verified to return the account's standing key rather than mint a fresh one, quota-axi discards the key while parsing, never stores or prints it, and bounds how often it sends the request (see [Muse provider notes](#provider-notes)).
