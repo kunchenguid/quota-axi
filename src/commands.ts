@@ -248,8 +248,7 @@ function lanePresence(
 
 /**
  * Groups, named by `keyOf`, whose every lane is absent, in first-seen order.
- * One live or uncertain lane keeps its group's rows; schema 6 folds a provider
- * only when all of its lanes are absent.
+ * One live or uncertain lane keeps its group's rows.
  */
 function absentGroups<Key>(
   providers: ProviderQuota[],
