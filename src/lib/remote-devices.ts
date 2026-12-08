@@ -21,7 +21,7 @@ export const REMOTES_ENV = "QUOTA_AXI_REMOTES";
 export const ACCOUNT_LABELS_ENV = "QUOTA_AXI_ACCOUNT_LABELS";
 
 export const REMOTE_CONNECT_TIMEOUT_SECONDS = 5;
-export const REMOTE_TOTAL_TIMEOUT_MS = 15_000;
+export const REMOTE_TOTAL_TIMEOUT_MS = 25_000;
 const REMOTE_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const ERROR_WIDTH = 100;
 
@@ -146,10 +146,11 @@ async function readRemote(
     );
   }
   if (outcome.exitCode !== 0) {
+    const reason = reportedError(outcome.stdout) ?? detail;
     return offline(
       remote.label,
-      detail
-        ? `quota-axi exited ${outcome.exitCode}: ${detail}`
+      reason
+        ? `quota-axi exited ${outcome.exitCode}: ${reason}`
         : `quota-axi exited ${outcome.exitCode}`,
     );
   }
@@ -186,8 +187,9 @@ export function remoteCommand(request: RemoteReadRequest): string {
 
 /**
  * Non-interactive ssh: no prompt of any kind and one short connect attempt, so
- * an offline device fails fast. `--` keeps a target from ever being read as an
- * option.
+ * an offline device fails fast. The read may reuse a shared connection but
+ * never becomes one that other sessions depend on, and it opens no forwarding
+ * from the ssh config. `--` keeps a target from ever being read as an option.
  */
 export function sshArguments(target: string, command: string): string[] {
   return [
@@ -199,6 +201,10 @@ export function sshArguments(target: string, command: string): string[] {
     `ConnectTimeout=${REMOTE_CONNECT_TIMEOUT_SECONDS}`,
     "-o",
     "ConnectionAttempts=1",
+    "-o",
+    "ControlMaster=no",
+    "-o",
+    "ClearAllForwardings=yes",
     "-o",
     "LogLevel=ERROR",
     "--",
@@ -472,14 +478,6 @@ export function mergeDeviceReadings(
   };
 }
 
-/** True for a row read on another device that the report folds when not set up. */
-export function isRemoteNotSetUp(
-  provider: ProviderQuota,
-  localLabel: string,
-): boolean {
-  return provider.device !== localLabel && provider.notSetUp === true;
-}
-
 export const runSsh: SshRunner = (invocation) =>
   new Promise((resolve) => {
     let stdout = "";
@@ -533,6 +531,15 @@ export const runSsh: SshRunner = (invocation) =>
       });
     });
   });
+
+/** The message of the TOON `error:` line quota-axi prints on stdout. */
+function reportedError(stdout: string): string | undefined {
+  return /^error: (.+)$/m
+    .exec(stdout)?.[1]
+    .trim()
+    .replace(/^"(.*)"$/, "$1")
+    .replace(/\\(["\\])/g, "$1");
+}
 
 function firstLine(text: string): string {
   const line = text.split(/\r?\n/).find((entry) => entry.trim() !== "");

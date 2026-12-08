@@ -7,8 +7,9 @@ import { readJsonFile } from "./fs.js";
 /**
  * The user-level quota-axi configuration file:
  * `$XDG_CONFIG_HOME/quota-axi/config.json`, or `~/.config/quota-axi/config.json`
- * when `XDG_CONFIG_HOME` is unset. It holds human preferences only, so nothing
- * an agent reads from quota-axi ever depends on it.
+ * when `XDG_CONFIG_HOME` is unset. Its `tui` settings are human preferences that
+ * never change TOON or JSON; `remotes` and `localLabel` configure the
+ * multi-device read, which does.
  */
 export function userConfigFilePath(
   environment: Record<string, string | undefined> = process.env,

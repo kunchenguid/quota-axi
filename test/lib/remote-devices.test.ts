@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-  isRemoteNotSetUp,
   mergeDeviceReadings,
   parseRemoteReport,
   readRemoteDevices,
@@ -88,6 +87,8 @@ describe("remoteCommand and sshArguments", () => {
     expect(args).toContain("BatchMode=yes");
     expect(args).toContain("ConnectTimeout=5");
     expect(args).toContain("ConnectionAttempts=1");
+    expect(args).toContain("ControlMaster=no");
+    expect(args).toContain("ClearAllForwardings=yes");
     expect(args.slice(-3)).toEqual(["--", "desktop", "cmd"]);
   });
 });
@@ -145,6 +146,10 @@ describe("readRemoteDevices", () => {
         exitCode: 2,
         timedOut: false,
       },
+      rejected: ok(
+        'error: "unsupported provider: nope"\ncode: VALIDATION_ERROR\n',
+        2,
+      ),
       garbage: ok("<html>not json</html>"),
       noJson: ok("", 0),
       newer: ok(remoteJson([row("codex")], { schemaVersion: 7 })),
@@ -180,11 +185,12 @@ describe("readRemoteDevices", () => {
     );
 
     expect(errors).toEqual({
-      desktop: "timed out after 15s",
+      desktop: "timed out after 25s",
       buildbox: "ssh: Could not resolve hostname buildbox [31m: no such host",
       refused: "ssh: Permission denied (publickey).",
       missing: "quota-axi not found on that device's non-interactive ssh PATH",
       broken: "quota-axi exited 2: boom",
+      rejected: "quota-axi exited 2: unsupported provider: nope",
       garbage: "reply was not quota-axi JSON",
       noJson: "reply was not quota-axi JSON",
       newer: "quota-axi report schema 7 is not supported",
@@ -319,7 +325,7 @@ describe("mergeDeviceReadings", () => {
         providers: [row("codex")] as unknown as ProviderQuota[],
         help: ["Run `quota-axi --allow-keychain-prompt`"],
       },
-      { device: "Server", status: "offline", error: "timed out after 15s" },
+      { device: "Server", status: "offline", error: "timed out after 25s" },
     ]);
 
     expect(merged.providers.map((p) => [p.provider, p.device])).toEqual([
@@ -329,7 +335,7 @@ describe("mergeDeviceReadings", () => {
     expect(merged.devices).toEqual([
       { device: "Laptop", status: "ok" },
       { device: "Desktop", status: "ok" },
-      { device: "Server", status: "offline", error: "timed out after 15s" },
+      { device: "Server", status: "offline", error: "timed out after 25s" },
     ]);
     expect(merged.schemaVersion).toBe(5);
     expect(merged.help).toEqual([
@@ -354,20 +360,6 @@ describe("mergeDeviceReadings", () => {
       "codex-home:abc",
     ]);
     expect(merged.providers[0].accountKeys).toEqual(["default"]);
-  });
-});
-
-describe("isRemoteNotSetUp", () => {
-  it("folds only another device's lane that carries the not-set-up marker", () => {
-    const lane = (extra: Record<string, unknown>) =>
-      ({ ...row("cursor"), ...extra }) as unknown as ProviderQuota;
-    expect(
-      isRemoteNotSetUp(lane({ device: "Desktop", notSetUp: true }), "Laptop"),
-    ).toBe(true);
-    expect(isRemoteNotSetUp(lane({ device: "Desktop" }), "Laptop")).toBe(false);
-    expect(
-      isRemoteNotSetUp(lane({ device: "Laptop", notSetUp: true }), "Laptop"),
-    ).toBe(false);
   });
 });
 

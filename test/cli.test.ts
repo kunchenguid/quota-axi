@@ -2398,6 +2398,13 @@ describe("default TOON decision blocks", () => {
         expect(output).toContain(
           `${Object.keys(PROVIDERS).length - 1} providers not set up are omitted`,
         );
+
+        const count = `${Object.keys(PROVIDERS).length + 1} not set up`;
+        const folded = await capture(["--tui", "--once"]);
+        expect(folded).toContain(count);
+        expect(folded).toContain("grok (Laptop)");
+        expect(folded).toContain("grok (Desktop)");
+        expect(await capture(["--tui", "--once", "--all"])).toContain(count);
       } finally {
         vi.unstubAllEnvs();
       }
