@@ -3,6 +3,7 @@ import { terminateChild } from "./process.js";
 import type { RemoteConfig, RemoteEntry } from "./user-config.js";
 import {
   PROVIDER_IDS,
+  SELECTION_SCALAR_KEY,
   type DeviceReport,
   type ProviderId,
   type ProviderQuota,
@@ -20,7 +21,7 @@ export const REMOTES_ENV = "QUOTA_AXI_REMOTES";
 export const ACCOUNT_LABELS_ENV = "QUOTA_AXI_ACCOUNT_LABELS";
 
 export const REMOTE_CONNECT_TIMEOUT_SECONDS = 5;
-export const REMOTE_TOTAL_TIMEOUT_MS = 30_000;
+export const REMOTE_TOTAL_TIMEOUT_MS = 15_000;
 const REMOTE_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const ERROR_WIDTH = 100;
 
@@ -121,6 +122,7 @@ async function readRemote(
   // A remote whose every provider failed still exits non-zero with valid
   // JSON, so a parseable report wins over the exit code.
   const report = parseRemoteReport(outcome.stdout);
+  if (report?.error) return offline(remote.label, report.error);
   if (report) {
     return {
       device: remote.label,
@@ -138,7 +140,10 @@ async function readRemote(
     );
   }
   if (outcome.exitCode === 127) {
-    return offline(remote.label, "quota-axi is not installed on that device");
+    return offline(
+      remote.label,
+      "quota-axi not found on that device's non-interactive ssh PATH",
+    );
   }
   if (outcome.exitCode !== 0) {
     return offline(
@@ -180,9 +185,9 @@ export function remoteCommand(request: RemoteReadRequest): string {
 }
 
 /**
- * Non-interactive ssh: no prompt of any kind, one short connect attempt, and
- * dead-link detection, so an offline device fails fast. `--` keeps a target
- * from ever being read as an option.
+ * Non-interactive ssh: no prompt of any kind and one short connect attempt, so
+ * an offline device fails fast. `--` keeps a target from ever being read as an
+ * option.
  */
 export function sshArguments(target: string, command: string): string[] {
   return [
@@ -195,10 +200,6 @@ export function sshArguments(target: string, command: string): string[] {
     "-o",
     "ConnectionAttempts=1",
     "-o",
-    "ServerAliveInterval=5",
-    "-o",
-    "ServerAliveCountMax=3",
-    "-o",
     "LogLevel=ERROR",
     "--",
     target,
@@ -207,8 +208,9 @@ export function sshArguments(target: string, command: string): string[] {
 }
 
 /**
- * The remote reply, if it is a quota-axi `--json` report. Rows of a provider
- * this build does not know, and any row without the fields a card needs, are
+ * The remote reply, if it is a quota-axi `--json` report. A report schema this
+ * build does not read gives `error` and no rows. Rows of a provider this build
+ * does not know, and any row whose fields the renderers cannot read, are
  * dropped one by one so a newer remote never breaks the local report. Each
  * lane is named by the remote's own configured label, else by the name part
  * of its account email; account identity, locators, and source attempts are
@@ -216,9 +218,17 @@ export function sshArguments(target: string, command: string): string[] {
  */
 export function parseRemoteReport(
   stdout: string,
-): { providers: ProviderQuota[]; help: string[] } | undefined {
+): { providers: ProviderQuota[]; help: string[]; error?: string } | undefined {
   const payload = parseJsonObject(stdout);
-  if (!payload || !Array.isArray(payload.providers)) return undefined;
+  if (!payload || typeof payload.schemaVersion !== "number") return undefined;
+  if (payload.schemaVersion !== 5 && payload.schemaVersion !== 6) {
+    return {
+      providers: [],
+      help: [],
+      error: `quota-axi report schema ${payload.schemaVersion} is not supported`,
+    };
+  }
+  if (!Array.isArray(payload.providers)) return undefined;
   const taken = new Map<string, number>();
   const providers = payload.providers
     .filter(isProviderRow)
@@ -274,16 +284,138 @@ function parseJsonObject(text: string): Record<string, unknown> | undefined {
     : undefined;
 }
 
-function isProviderRow(value: unknown): boolean {
-  if (!isRecord(value)) return false;
-  return (
-    typeof value.provider === "string" &&
-    (PROVIDER_IDS as readonly string[]).includes(value.provider) &&
-    Array.isArray(value.windows) &&
-    isRecord(value.state) &&
-    typeof value.state.status === "string"
-  );
-}
+type Check = (value: unknown) => boolean;
+
+const text: Check = (value) => typeof value === "string";
+const number: Check = (value) => Number.isFinite(value);
+const flag: Check = (value) => typeof value === "boolean";
+const optional =
+  (check: Check): Check =>
+  (value) =>
+    value === undefined || check(value);
+const listOf =
+  (check: Check): Check =>
+  (value) =>
+    Array.isArray(value) && value.every(check);
+const shape =
+  (fields: Record<string, Check>): Check =>
+  (value) =>
+    isRecord(value) &&
+    Object.entries(fields).every(([name, check]) => check(value[name]));
+const optionalText = optional(text);
+const optionalNumber = optional(number);
+const optionalTexts = optional(listOf(text));
+
+const isWindow = shape({
+  id: text,
+  label: text,
+  percentUsed: optionalNumber,
+  percentRemaining: optionalNumber,
+  shareOf: optionalText,
+  resetsAt: optionalText,
+  resetText: optionalText,
+  pace: optional(
+    shape({
+      status: text,
+      reason: optionalText,
+      timeRemainingPercent: optionalNumber,
+      elapsedPercent: optionalNumber,
+      reservePercentPoints: optionalNumber,
+      burnMultiple: optionalNumber,
+      projectedExhaustedAt: optionalText,
+      projectionConfidence: optionalText,
+      cycleSeconds: optionalNumber,
+    }),
+  ),
+});
+
+const isAvailability = shape({
+  scope: text,
+  status: text,
+  effectivePercentRemaining: optionalNumber,
+  boundedBy: listOf(text),
+  limitingWindowIds: optionalTexts,
+  boundConflict: optional(
+    shape({ exhaustedWindowIds: listOf(text), liveWindowIds: listOf(text) }),
+  ),
+  pace: optional(
+    shape({
+      status: text,
+      aheadWindowIds: optionalTexts,
+      behindWindowIds: optionalTexts,
+      onPaceWindowIds: optionalTexts,
+      unknownWindowIds: optionalTexts,
+      worstReservePercentPoints: optionalNumber,
+      worstReserveWindowId: optionalText,
+    }),
+  ),
+  runway: optional(
+    shape({
+      status: text,
+      usableRunwaySeconds: optionalNumber,
+      projectedExhaustedAt: optionalText,
+      limitingWindowId: optionalText,
+      projectionConfidence: optionalText,
+      unmeasurableWindowIds: optionalTexts,
+    }),
+  ),
+  selection: optional(
+    shape({
+      status: text,
+      [SELECTION_SCALAR_KEY]: optionalNumber,
+      unmeasurableWindowIds: optionalTexts,
+    }),
+  ),
+});
+
+/** Every field the TOON, JSON, and TUI renderers read from a remote row. */
+const isProviderRow = shape({
+  provider: (value) => (PROVIDER_IDS as readonly unknown[]).includes(value),
+  accountKey: optionalText,
+  accountKeys: optionalTexts,
+  source: optionalText,
+  plan: optionalText,
+  windows: listOf(isWindow),
+  quotaSemantics: optional(
+    shape({
+      status: text,
+      effectiveAvailability: listOf(isAvailability),
+      unresolvedWindowIds: optionalTexts,
+    }),
+  ),
+  credits: optional(
+    shape({
+      remaining: optionalNumber,
+      unlimited: optional(flag),
+      unit: optionalText,
+      balances: optional(listOf(shape({ remaining: number, unit: text }))),
+    }),
+  ),
+  jobs: optional(
+    shape({
+      sampled: number,
+      completed: number,
+      failed: number,
+      other: number,
+    }),
+  ),
+  state: shape({
+    status: text,
+    stale: flag,
+    refreshedAt: optionalText,
+    error: optionalText,
+    retryAfter: optionalText,
+    authStatus: optionalText,
+    reason: optionalText,
+    remedyCommand: optionalText,
+    untrustedWindowIds: optionalTexts,
+    degradedSources: optional(
+      listOf(shape({ source: text, error: optionalText })),
+    ),
+    sourcesTried: optionalTexts,
+    reused: optional(flag),
+  }),
+});
 
 /**
  * Merge the local report with the remote readings. Every row carries its

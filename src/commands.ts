@@ -129,30 +129,34 @@ export async function quotaCommand(
       2,
     );
   }
-  // Another device's not-set-up providers fold away exactly as this device's
-  // do, per device, so a provider set up on one machine is never listed as
-  // absent on the others.
+  // Rows fold per device, so a provider set up on one machine keeps its rows
+  // there. Only a provider set up on no device is counted as omitted.
   const folds = !flags.full && !flags.explicitProviders;
-  const shown =
-    devices && folds
-      ? {
-          ...response,
-          providers: response.providers.filter(
-            (provider) =>
-              !isRemoteNotSetUp(provider, devices.config.localLabel),
-          ),
-        }
-      : response;
+  const absentOnDevice = absentGroups(
+    response.providers,
+    laneAbsent,
+    deviceProviderKey,
+  );
+  const shown = folds
+    ? {
+        ...response,
+        providers: response.providers.filter(
+          (provider) => !absentOnDevice.has(deviceProviderKey(provider)),
+        ),
+      }
+    : response;
   return renderQuotaToon(
     redactedResponse(shown, flags.full),
     binPath,
     flags.full,
     folds
-      ? omittedAbsentProviderIds(
-          response.providers,
-          laneAbsent,
-          devices?.config.localLabel,
-        )
+      ? [
+          ...absentGroups(
+            response.providers,
+            laneAbsent,
+            (provider) => provider.provider,
+          ),
+        ]
       : [],
   );
 }
@@ -163,7 +167,7 @@ export async function quotaCommand(
  * remote read sets the variable; ordinary `--json` output is unchanged.
  */
 function withRemoteReadLabels(response: QuotaAxiResponse): QuotaAxiResponse {
-  if (process.env[ACCOUNT_LABELS_ENV] !== "1") return response;
+  if (!isRemoteRead()) return response;
   const label = readTuiAccountLabels();
   return {
     ...response,
@@ -172,6 +176,11 @@ function withRemoteReadLabels(response: QuotaAxiResponse): QuotaAxiResponse {
       return accountLabel ? { ...provider, accountLabel } : provider;
     }),
   };
+}
+
+/** Whether another device's multi-device report started this process. */
+function isRemoteRead(): boolean {
+  return process.env[ACCOUNT_LABELS_ENV] === "1";
 }
 
 /** The configured devices and what each remote is asked for. */
@@ -239,28 +248,30 @@ function lanePresence(
 }
 
 /**
- * Provider ids whose every lane is absent, in first-seen order. One live or
- * uncertain lane keeps the provider's rows; schema 6 folds a provider only
- * when all of its lanes are absent.
+ * Groups, named by `keyOf`, whose every lane is absent, in first-seen order.
+ * One live or uncertain lane keeps its group's rows; schema 6 folds a provider
+ * only when all of its lanes are absent.
  */
-function omittedAbsentProviderIds(
+function absentGroups<Key>(
   providers: ProviderQuota[],
   laneAbsent: readonly boolean[],
-  localLabel?: string,
-): ProviderId[] {
-  const everyLaneAbsent = new Map<ProviderId, boolean>();
+  keyOf: (provider: ProviderQuota) => Key,
+): Set<Key> {
+  const everyLaneAbsent = new Map<Key, boolean>();
   providers.forEach((provider, index) => {
-    // Another device's lanes are folded per device before this count.
-    if (localLabel !== undefined && provider.device !== localLabel) return;
-    const absent = laneAbsent[index] === true;
+    const key = keyOf(provider);
     everyLaneAbsent.set(
-      provider.provider,
-      (everyLaneAbsent.get(provider.provider) ?? true) && absent,
+      key,
+      (everyLaneAbsent.get(key) ?? true) && laneAbsent[index] === true,
     );
   });
-  return [...everyLaneAbsent.entries()]
-    .filter(([, absent]) => absent)
-    .map(([id]) => id);
+  return new Set(
+    [...everyLaneAbsent].filter(([, absent]) => absent).map(([key]) => key),
+  );
+}
+
+function deviceProviderKey(provider: ProviderQuota): string {
+  return JSON.stringify([provider.device, provider.provider]);
 }
 
 /**
@@ -706,11 +717,13 @@ async function readProvider(
  * How old a reused reading may be: `--max-age`, else the host's
  * `QUOTA_AXI_MAX_AGE`, else `0`, so reuse is opt-in. `--full` is the audit
  * tier, and account identity and source attempts are never cached, so the
- * host variable does not reach it; only an explicit `--max-age` does.
+ * host variable does not reach it; only an explicit `--max-age` does. A read
+ * started by another device always uses `--full` to name its cards, so there
+ * the host variable still applies and this host keeps its vendor-call limit.
  */
 function readMaxAge(flags: QuotaFlags): number {
   if (flags.maxAgeSeconds !== undefined) return flags.maxAgeSeconds;
-  return flags.full ? 0 : (readMaxAgeEnv() ?? 0);
+  return flags.full && !isRemoteRead() ? 0 : (readMaxAgeEnv() ?? 0);
 }
 
 /** Env var naming a quota snapshot file that answers instead of any vendor. */
