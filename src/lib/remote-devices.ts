@@ -24,6 +24,8 @@ export const REMOTE_CONNECT_TIMEOUT_SECONDS = 5;
 export const REMOTE_TOTAL_TIMEOUT_MS = 25_000;
 const REMOTE_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const ERROR_WIDTH = 100;
+/** Characters of a lane name a card keeps before its 20-column cut. */
+const CARD_NAME_PREFIX = 19;
 
 /** What the multi-device read forwards to each remote's own `quota-axi --json`. */
 export type RemoteReadRequest = {
@@ -246,19 +248,23 @@ export function parseRemoteReport(
       const provider = rest as unknown as ProviderQuota;
       const name = laneName(accountLabel, account);
       if (!name) return provider;
-      // Two lanes of one provider never share a card name.
-      const key = JSON.stringify([provider.provider, name]);
+      // Lanes of one provider whose names read the same on a card are numbered,
+      // number first because a card cuts a long name from its end.
+      const key = JSON.stringify([
+        provider.provider,
+        [...name].slice(0, CARD_NAME_PREFIX).join(""),
+      ]);
       const count = (taken.get(key) ?? 0) + 1;
       taken.set(key, count);
       return {
         ...provider,
-        accountLabel: count === 1 ? name : `${name} ${count}`,
+        accountLabel: count === 1 ? name : `${count} ${name}`,
       };
     });
   const help = Array.isArray(payload.help)
     ? payload.help
         .filter((line): line is string => typeof line === "string")
-        .map(oneLine)
+        .map(printable)
     : [];
   return { providers, help };
 }
@@ -546,10 +552,14 @@ function firstLine(text: string): string {
   return line ? oneLine(line) : "";
 }
 
+function printable(text: string): string {
+  // eslint-disable-next-line no-control-regex
+  return text.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
+}
+
 /** One printable line, bounded, so a reason can sit in a TOON cell or a card. */
 function oneLine(text: string): string {
-  // eslint-disable-next-line no-control-regex
-  const clean = text.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
+  const clean = printable(text);
   const chars = [...clean];
   return chars.length > ERROR_WIDTH
     ? `${chars.slice(0, ERROR_WIDTH - 1).join("")}…`
