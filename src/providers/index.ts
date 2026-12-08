@@ -7,6 +7,7 @@ import { copilotAdapter } from "./copilot.js";
 import { cursorAdapter } from "./cursor.js";
 import { devinAdapter } from "./devin.js";
 import { elevenLabsAdapter } from "./elevenlabs.js";
+import { geminiAdapter } from "./gemini.js";
 import { grokAdapter } from "./grok.js";
 import { higgsfieldAdapter } from "./higgsfield.js";
 import { kimiAdapter } from "./kimi.js";
@@ -43,6 +44,7 @@ export const PROVIDERS: Record<ProviderId, ProviderAdapter> = {
   devin: devinAdapter,
   muse: museAdapter,
   higgsfield: higgsfieldAdapter,
+  gemini: geminiAdapter,
 };
 
 export function parseProviders(value: string | undefined): ProviderId[] {

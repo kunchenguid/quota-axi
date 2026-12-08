@@ -75,3 +75,13 @@ delete process.env.QUOTA_AXI_THEME;
 // CLI login store is already unreachable because XDG_CONFIG_HOME is sandboxed
 // above. Tests that exercise Muse set their own credential environment.
 delete process.env.META_API_KEY;
+
+// Gemini's OAuth store is `$GEMINI_CLI_HOME/.gemini/oauth_creds.json`, else the
+// developer's real ~/.gemini. Point it at a path that never exists so a suite
+// run cannot send the machine's signed-in session; Gemini tests set their own.
+process.env.GEMINI_CLI_HOME = join(
+  tmpdir(),
+  `quota-axi-test-no-gemini-home-${process.pid}-${randomUUID()}`,
+);
+delete process.env.GOOGLE_CLOUD_PROJECT;
+delete process.env.GOOGLE_CLOUD_PROJECT_ID;

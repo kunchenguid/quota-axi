@@ -197,7 +197,54 @@ function semanticsFor(
       );
     case "higgsfield":
       return higgsfieldSemantics(provider.windows, generatedAt);
+    case "gemini":
+      return geminiSemantics(provider.windows, generatedAt);
   }
+}
+
+/**
+ * Gemini Code Assist reports one bucket per model, and each bounds only its
+ * named model, so each `model:*` window is its own scope and no bucket is
+ * folded into a cross-model bound. A tier read through Antigravity carries that
+ * vendor's Gemini group instead: `five_hour` and `weekly` jointly bound the
+ * standard Gemini models at the `gemini` scope, exactly as Antigravity's own
+ * `gemini` scope. Any other window stays unresolved and leaves the reading
+ * partial: an Argon bucket that meters its own model, and Antigravity's
+ * fallback model-config windows (`antigravity_model:*`), which Antigravity's
+ * own interpretation leaves unresolved too.
+ */
+function geminiSemantics(
+  windows: QuotaWindow[],
+  generatedAt: string,
+): QuotaSemantics {
+  const group = windows.filter(
+    ({ id }) => id === "five_hour" || id === "weekly",
+  );
+  const models = windows.filter(
+    ({ id, kind }) => kind === "model" && id.startsWith("model:"),
+  );
+  const resolved = new Set([...group, ...models]);
+  const unresolved = windows.filter((window) => !resolved.has(window));
+  const effectiveAvailability: EffectiveAvailability[] = [];
+  if (group.length > 0) {
+    effectiveAvailability.push(availability("gemini", group, generatedAt));
+  }
+  for (const model of models) {
+    effectiveAvailability.push(availability(model.id, [model], generatedAt));
+  }
+  if (unresolved.length > 0) {
+    return {
+      status: effectiveAvailability.length > 0 ? "partial" : "unknown",
+      description:
+        "Gemini model buckets each bound their own model, and an Antigravity-read tier's 5-hour and weekly windows jointly bound the standard Gemini models. Unfamiliar windows are not folded into a bound, so they stay unresolved.",
+      effectiveAvailability,
+      unresolvedWindowIds: unresolved.map(({ id }) => id),
+    };
+  }
+  return knownSemantics(
+    effectiveAvailability,
+    "Gemini model buckets each bound their own model, and an Antigravity-read tier's 5-hour and weekly windows jointly bound the standard Gemini models, so that scope's effective remaining percentage is the minimum across them.",
+  );
 }
 
 /**

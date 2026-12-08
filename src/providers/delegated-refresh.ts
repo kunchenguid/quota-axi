@@ -68,6 +68,8 @@ export type RefreshDelegate = {
   waitBudgetMs: number;
   /** Extra environment forced onto the child, merged last. */
   env?: Readonly<Record<string, string>>;
+  /** Fixed working directory for the child; quota-axi's own when omitted. */
+  cwd?: string;
 };
 
 export type DelegatedRefreshRun =
@@ -127,6 +129,7 @@ export async function runRefreshDelegate(
         // Ctrl+C that quits a live `--tui` - cannot interrupt a token exchange.
         detached: true,
         env: { ...process.env, ...NON_INTERACTIVE_ENV, ...delegate.env },
+        ...(delegate.cwd ? { cwd: delegate.cwd } : {}),
       });
     } catch {
       resolve({ status: "failed", error: REFRESH_SPAWN_FAILED });
