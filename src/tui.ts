@@ -5,6 +5,7 @@ import {
 import { collapseHome } from "./lib/fs.js";
 import { isUsageFetchFailure } from "./providers/usage-fetch-failure.js";
 import type {
+  DeviceReport,
   EffectiveAvailability,
   ProviderId,
   ProviderQuota,
@@ -258,21 +259,28 @@ export function renderQuotaTui(
   });
   const { live, stale, attention, absent } = tiers;
   const carded = [...live, ...stale, ...attention];
+  const offlineDevices = (response.devices ?? []).filter(
+    (device) => device.status === "offline",
+  );
   const labelOf = (provider: ProviderQuota): string | undefined =>
     labels.get(provider);
   const card = (provider: ProviderQuota): Card =>
     buildCard(provider, labelOf(provider), generatedAtMs, show);
+  const cards = (): Card[] => [
+    ...carded.map(card),
+    ...offlineDevices.map(buildOfflineDeviceCard),
+  ];
 
   const lines: Line[] = [];
   lines.push([
     {
-      text: `  ${headerText(response, tiers, columns - 2, timeZone)}`,
+      text: `  ${headerText(response, tiers, columns - 2, timeZone, offlineDevices.length)}`,
       style: "dim",
     },
   ]);
   lines.push([]);
-  if (carded.length > 0) {
-    lines.push(...layoutCards(carded.map(card), twoColumn));
+  if (carded.length > 0 || offlineDevices.length > 0) {
+    lines.push(...layoutCards(cards(), twoColumn));
   }
   if (absent.length > 0) {
     if (lines.length > 2) lines.push([]);
@@ -404,8 +412,10 @@ function headerText(
   tiers: Record<ProviderPresence, ProviderQuota[]>,
   width: number,
   timeZone?: string,
+  offlineDevices = 0,
 ): string {
-  const attention = tiers.attention.length;
+  // A device that gave no reading needs attention like a provider that failed.
+  const attention = tiers.attention.length + offlineDevices;
   const counts = [
     `${tiers.live.length} live`,
     `${tiers.stale.length} stale`,
@@ -429,7 +439,10 @@ function buildCard(
   generatedAtMs: number,
   show: TuiShow,
 ): Card {
-  const name = label ? `${provider.provider} · ${label}` : provider.provider;
+  // Once `remotes` is configured every card names the device it was read on.
+  const name = [provider.provider, label, fittedAccountLabel(provider.device)]
+    .filter((part): part is string => part !== undefined)
+    .join(" · ");
   return hasReading(provider)
     ? buildLiveCard(provider, name, generatedAtMs, show)
     : buildFailedCard(provider, name);
@@ -737,6 +750,67 @@ function buildFailedCard(provider: ProviderQuota, name: string): Card {
   lines.push(interior([], "borderDim"));
   lines.push(bottomLine("borderDim"));
   return lines;
+}
+
+/**
+ * A device that gave no reading: one clearly marked card that says why, drawn
+ * like a failed provider so the other cards stay exactly as they are.
+ */
+function buildOfflineDeviceCard(device: DeviceReport): Card {
+  const border: CardBorder = "borderDim";
+  const lines: Line[] = [
+    titleLine(
+      {
+        text: ` ○ ${fittedAccountLabel(device.device) ?? "device"} `,
+        style: "dimBold",
+      },
+      "device offline",
+      border,
+    ),
+    interior([], border),
+  ];
+  const body: { text: string; style: StyleName }[] = [
+    ...wrapWords(
+      humanize(device.error ?? "no reading"),
+      CARD_INTERIOR - 4,
+      3,
+    ).map((text) => ({ text, style: "dim" as StyleName })),
+    { text: "excluded from fleet totals", style: "dimmer" },
+  ];
+  for (const entry of body) {
+    lines.push(
+      interior(
+        [
+          {
+            text: `   ${truncate(entry.text, CARD_INTERIOR - 4)}`,
+            style: entry.style,
+          },
+        ],
+        border,
+      ),
+    );
+  }
+  lines.push(interior([], border));
+  lines.push(bottomLine(border));
+  return lines;
+}
+
+/** Word-wrapped to `width`, at most `maxLines` lines, the last one truncated. */
+function wrapWords(text: string, width: number, maxLines: number): string[] {
+  const lines: string[] = [];
+  let current = "";
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const next = current ? `${current} ${word}` : word;
+    if (displayWidth(next) <= width || !current) current = next;
+    else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  const kept = lines.slice(0, maxLines);
+  if (lines.length > maxLines) kept[maxLines - 1] += "…";
+  return kept.map((line) => truncate(line, width));
 }
 
 function titleLine(

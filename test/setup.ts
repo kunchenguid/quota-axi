@@ -12,6 +12,11 @@ for (const name of [
   "ALL_PROXY",
   "all_proxy",
   "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+  // A developer shell that opts into extra Codex homes or the multi-device
+  // read must not change what the fixtures expect.
+  "QUOTA_AXI_CODEX_HOMES",
+  "QUOTA_AXI_REMOTES",
+  "QUOTA_AXI_ACCOUNT_LABELS",
 ]) {
   delete process.env[name];
 }
@@ -77,3 +82,11 @@ delete process.env.QUOTA_AXI_THEME;
 // CLI login store is already unreachable because XDG_CONFIG_HOME is sandboxed
 // above. Tests that exercise Muse set their own credential environment.
 delete process.env.META_API_KEY;
+
+// The multi-device read runs `ssh` for every host in the user's config file,
+// so no test may see the developer's real ~/.config/quota-axi/config.json.
+// Tests that exercise the config set their own XDG_CONFIG_HOME.
+process.env.XDG_CONFIG_HOME = join(
+  tmpdir(),
+  `quota-axi-test-no-config-${process.pid}-${randomUUID()}`,
+);

@@ -87,3 +87,81 @@ function canonicalPath(path: string): string {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+/** One configured remote device: a display label and the ssh target to read it through. */
+export type RemoteEntry = { label: string; ssh: string };
+
+/** A `remotes` entry that could not be used, kept so the report can say so. */
+export type InvalidRemoteEntry = { label: string; reason: string };
+
+export type RemoteConfig = {
+  /** How the local device is labeled once `remotes` is configured. */
+  localLabel: string;
+  remotes: RemoteEntry[];
+  invalid: InvalidRemoteEntry[];
+};
+
+export const DEFAULT_LOCAL_DEVICE_LABEL = "local";
+const DEVICE_LABEL_WIDTH = 24;
+
+/**
+ * The multi-device read, `remotes` in the user config file: a list of
+ * `{"label": "Desktop", "ssh": "desktop"}` entries, and an optional
+ * `localLabel` for this device. Each `ssh` value is one ssh destination
+ * (`host`, `user@host`, or a `Host` alias from ssh config) and never a
+ * command, so it may not start with `-` or hold whitespace. An absent,
+ * unreadable, or malformed file or setting configures nothing, which keeps the
+ * report local-only. A listed entry that cannot be used is returned in
+ * `invalid` instead of vanishing, and a duplicate label is invalid so two
+ * devices never share a name.
+ */
+export function readRemoteConfig(
+  file: string = userConfigFilePath(),
+): RemoteConfig {
+  const config = readJsonFile(file);
+  const rawLocal = isRecord(config) ? config.localLabel : undefined;
+  const localLabel =
+    (typeof rawLocal === "string" ? deviceLabel(rawLocal) : undefined) ??
+    DEFAULT_LOCAL_DEVICE_LABEL;
+  const entries = isRecord(config) ? config.remotes : undefined;
+  const remotes: RemoteEntry[] = [];
+  const invalid: InvalidRemoteEntry[] = [];
+  if (!Array.isArray(entries)) return { localLabel, remotes, invalid };
+  const taken = new Set([localLabel.toLowerCase()]);
+  entries.forEach((entry, index) => {
+    const label = isRecord(entry) ? deviceLabel(entry.label) : undefined;
+    const name = label ?? `remotes[${index}]`;
+    const ssh = isRecord(entry) ? entry.ssh : undefined;
+    if (!label) {
+      invalid.push({ label: name, reason: "invalid_config: missing label" });
+    } else if (taken.has(label.toLowerCase())) {
+      invalid.push({ label: name, reason: "invalid_config: duplicate label" });
+    } else if (typeof ssh !== "string" || !isSshDestination(ssh.trim())) {
+      invalid.push({
+        label: name,
+        reason: "invalid_config: ssh must be one host, user@host or ssh alias",
+      });
+      taken.add(label.toLowerCase());
+    } else {
+      taken.add(label.toLowerCase());
+      remotes.push({ label, ssh: ssh.trim() });
+    }
+  });
+  return { localLabel, remotes, invalid };
+}
+
+/** A device label as shown: no control characters, trimmed, bounded in width. */
+function deviceLabel(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  // eslint-disable-next-line no-control-regex
+  const clean = value.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ").trim();
+  if (!clean) return undefined;
+  const chars = [...clean];
+  return chars.length > DEVICE_LABEL_WIDTH
+    ? `${chars.slice(0, DEVICE_LABEL_WIDTH - 1).join("")}…`
+    : clean;
+}
+
+function isSshDestination(value: string): boolean {
+  return value.length > 0 && !value.startsWith("-") && !/\s/.test(value);
+}

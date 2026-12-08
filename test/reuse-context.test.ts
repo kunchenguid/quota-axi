@@ -34,6 +34,12 @@ const NOT_SELECTING = new Set([
   "XDG_CACHE_HOME",
   // Names a snapshot file that answers instead of every provider
   "QUOTA_AXI_SNAPSHOT",
+  // Switches the multi-device read off; it never changes which credential
+  // this device reads, and other devices' rows are not cached here
+  "QUOTA_AXI_REMOTES",
+  // Adds the configured lane names to `--json` for a remote read; it never
+  // changes which credential is read
+  "QUOTA_AXI_ACCOUNT_LABELS",
 ]);
 
 /** A value no real environment holds, so the cache can be searched for it */
