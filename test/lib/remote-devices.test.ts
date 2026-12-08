@@ -14,6 +14,8 @@ import {
   type SshOutcome,
   type SshRunner,
 } from "../../src/lib/remote-devices.js";
+import { annotateQuotaAdvice } from "../../src/advice.js";
+import { renderQuotaTui } from "../../src/tui.js";
 import type { RemoteConfig } from "../../src/lib/user-config.js";
 import type { ProviderQuota, QuotaAxiResponse } from "../../src/types.js";
 
@@ -296,11 +298,66 @@ describe("parseRemoteReport", () => {
     expect(report?.providers.map((p) => p.accountLabel)).toEqual([
       "Work",
       "me@",
-      "me@ 2",
+      "2 me@",
       "me@",
       undefined,
     ]);
     expect(JSON.stringify(report)).not.toContain("example");
+  });
+
+  it("keeps long lane names apart once a card cuts them", () => {
+    const report = parseRemoteReport(
+      remoteJson([
+        row("codex", { account: { email: "christopher.williams@a.example" } }),
+        row("codex", { account: { email: "christopher.williams@b.example" } }),
+        row("codex", { accountLabel: "christopher.williamson" }),
+      ]),
+    );
+    const titles = renderQuotaTui(
+      {
+        generatedAt: "2026-12-05T00:00:00.000Z",
+        schemaVersion: 6,
+        providers: report!.providers,
+      },
+      {
+        columns: 80,
+        accountLabels: report!.providers.map((p) => p.accountLabel),
+      },
+    )
+      .split("\n")
+      .filter((line) => line.startsWith("╭"));
+    expect(titles).toHaveLength(3);
+    expect(new Set(titles).size).toBe(3);
+  });
+
+  it("keeps a remote's advice whole, without control characters", () => {
+    const advice = annotateQuotaAdvice({
+      generatedAt: "2026-12-05T00:00:00.000Z",
+      providers: [
+        row("claude", {
+          state: { status: "auth_required", stale: false },
+          attempts: [
+            {
+              source: "oauth-file",
+              status: "skipped",
+              error: "credentials_missing",
+            },
+            {
+              source: "keychain",
+              status: "skipped",
+              error: "keychain_prompt_required",
+              credentialPresent: true,
+            },
+          ],
+        }),
+      ] as unknown as ProviderQuota[],
+    }).help!;
+    expect(advice[0]).toContain("Always Allow");
+    expect(
+      parseRemoteReport(
+        remoteJson([], { help: [...advice, "a\u001b[31mb\nc"] }),
+      )?.help,
+    ).toEqual([...advice, "a [31mb c"]);
   });
 
   it("rejects text that is not a report", () => {
