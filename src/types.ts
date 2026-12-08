@@ -440,7 +440,8 @@ export type DeviceReport = {
 
 export type QuotaAxiResponse = {
   generatedAt: string;
-  schemaVersion: 5 | 6;
+  /** 5, or 6 when accounts expand; 7 for a multi-device report. */
+  schemaVersion: 5 | 6 | 7;
   providers: ProviderQuota[];
   /** Present only when `remotes` is configured: one entry per device. */
   devices?: DeviceReport[];

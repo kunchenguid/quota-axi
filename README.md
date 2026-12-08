@@ -638,7 +638,7 @@ Each `ssh` value is one ssh destination: a host, `user@host`, or a `Host` alias 
 
 ## Output Model
 
-The `quota` command's `--json` emits `schemaVersion: 5`, or `6` when a provider expands to multiple accounts.
+The `quota` command's `--json` emits `schemaVersion: 5`, or `6` when a provider expands to multiple accounts, or `7` for a [multi-device report](#several-devices), where a row is identified by its `device` as well.
 
 ### Normalized schema contract
 
