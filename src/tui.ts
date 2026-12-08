@@ -466,16 +466,12 @@ function buildLiveCard(
 ): Card {
   const stale = provider.state.status === "stale";
   const border: CardBorder = stale ? "borderDim" : "border";
-  const rightTitle = [
-    provider.plan,
-    provider.source,
+  const markers = [
     stale ? "stale" : undefined,
     provider.state.reused
       ? reusedAge(provider.state.refreshedAt, generatedAtMs)
       : undefined,
-  ]
-    .filter((part): part is string => part !== undefined)
-    .join(" · ");
+  ].filter((part): part is string => part !== undefined);
   const lines: Line[] = [
     titleLine(
       stale
@@ -484,8 +480,11 @@ function buildLiveCard(
             text: ` ● ${name} `,
             style: `accent:${provider.provider}`,
           },
-      rightTitle,
+      [provider.plan, provider.source]
+        .filter((part): part is string => part !== undefined)
+        .join(" · "),
       border,
+      markers.join(" · "),
     ),
     ...accountCardLines(provider, border),
     interior([], border),
@@ -742,9 +741,18 @@ function buildFailedCard(provider: ProviderQuota, name: string): Card {
 
 function titleLine(
   name: Segment,
-  rightText: string,
+  detail: string,
   borderStyle: StyleName,
+  markers = "",
 ): Line {
+  // Markers say whether the figures can be trusted, so a long title cuts the
+  // plan and source and never the markers.
+  const room = CARD_WIDTH - 7 - displayWidth(name.text);
+  const kept = markers && detail ? ` · ${markers}` : markers;
+  const rightText =
+    displayWidth(detail + kept) <= room + 1
+      ? detail + kept
+      : `${truncate(detail, Math.max(0, room - displayWidth(kept)))}${kept}`;
   let right = rightText === "" ? "" : ` ${rightText} `;
   let dashes = CARD_WIDTH - 4 - displayWidth(name.text) - displayWidth(right);
   if (dashes < 1) {
