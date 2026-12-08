@@ -793,7 +793,9 @@ function offlineDeviceRows(response: QuotaAxiResponse): AttentionRow[] {
     .map((device) => ({
       provider: "device",
       device: device.device,
-      ...(response.schemaVersion === 6 ? { accountKey: "default" } : {}),
+      ...(response.providers.some((provider) => provider.accountKey)
+        ? { accountKey: "default" }
+        : {}),
       scope: "all",
       kind: "device_offline",
       detail: device.error ?? UNKNOWN,

@@ -394,7 +394,7 @@ describe("mergeDeviceReadings", () => {
       { device: "Desktop", status: "ok" },
       { device: "Server", status: "offline", error: "timed out after 25s" },
     ]);
-    expect(merged.schemaVersion).toBe(5);
+    expect(merged.schemaVersion).toBe(7);
     expect(merged.help).toEqual([
       "Desktop: Run `quota-axi --allow-keychain-prompt`",
     ]);
@@ -411,7 +411,7 @@ describe("mergeDeviceReadings", () => {
         help: [],
       },
     ]);
-    expect(merged.schemaVersion).toBe(6);
+    expect(merged.schemaVersion).toBe(7);
     expect(merged.providers.map((p) => p.accountKey)).toEqual([
       "default",
       "codex-home:abc",

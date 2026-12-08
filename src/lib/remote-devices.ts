@@ -477,7 +477,9 @@ export function mergeDeviceReadings(
     : rows;
   return {
     generatedAt: local.generatedAt,
-    schemaVersion: expanded ? 6 : 5,
+    // A row is now identified by its device too, so a consumer that keys on
+    // provider and accountKey must not read this as schema 5 or 6.
+    schemaVersion: 7,
     providers,
     devices,
     ...(help.length > 0 ? { help } : {}),
