@@ -466,16 +466,12 @@ function buildLiveCard(
 ): Card {
   const stale = provider.state.status === "stale";
   const border: CardBorder = stale ? "borderDim" : "border";
-  const rightTitle = [
-    provider.plan,
-    provider.source,
+  const markers = [
     stale ? "stale" : undefined,
     provider.state.reused
       ? reusedAge(provider.state.refreshedAt, generatedAtMs)
       : undefined,
-  ]
-    .filter((part): part is string => part !== undefined)
-    .join(" · ");
+  ].filter((part): part is string => part !== undefined);
   const lines: Line[] = [
     titleLine(
       stale
@@ -484,8 +480,11 @@ function buildLiveCard(
             text: ` ● ${name} `,
             style: `accent:${provider.provider}`,
           },
-      rightTitle,
+      [provider.plan, provider.source]
+        .filter((part): part is string => part !== undefined)
+        .join(" · "),
       border,
+      markers.join(" · "),
     ),
     ...accountCardLines(provider, border),
     interior([], border),
@@ -742,24 +741,27 @@ function buildFailedCard(provider: ProviderQuota, name: string): Card {
 
 function titleLine(
   name: Segment,
-  rightText: string,
+  detail: string,
   borderStyle: StyleName,
+  markers = "",
 ): Line {
-  let right = rightText === "" ? "" : ` ${rightText} `;
-  let dashes = CARD_WIDTH - 4 - displayWidth(name.text) - displayWidth(right);
-  if (dashes < 1) {
-    right = ` ${truncate(
-      rightText,
-      Math.max(0, CARD_WIDTH - 7 - displayWidth(name.text)),
-    )} `;
-    dashes = Math.max(
-      1,
-      CARD_WIDTH - 4 - displayWidth(name.text) - displayWidth(right),
-    );
-  }
+  // Markers say whether the figures can be trusted, so a long title cuts the
+  // plan and source first, then the lane label, and never the markers.
+  const title = `${truncate(
+    name.text.trimEnd(),
+    CARD_WIDTH - 8 - displayWidth(markers),
+  )} `;
+  const room = CARD_WIDTH - 7 - displayWidth(title);
+  const fittedDetail = truncate(
+    detail,
+    markers ? room - displayWidth(` · ${markers}`) : room,
+  );
+  const rightText = [fittedDetail, markers].filter(Boolean).join(" · ");
+  const right = rightText === "" ? "" : ` ${rightText} `;
+  const dashes = CARD_WIDTH - 4 - displayWidth(title) - displayWidth(right);
   return [
     { text: "╭─", style: borderStyle },
-    name,
+    { ...name, text: title },
     { text: "─".repeat(dashes), style: borderStyle },
     { text: right, style: "dim" },
     { text: "─╮", style: borderStyle },
