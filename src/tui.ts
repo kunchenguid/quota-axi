@@ -746,28 +746,22 @@ function titleLine(
   markers = "",
 ): Line {
   // Markers say whether the figures can be trusted, so a long title cuts the
-  // plan and source and never the markers.
-  const room = CARD_WIDTH - 7 - displayWidth(name.text);
-  const kept = markers && detail ? ` · ${markers}` : markers;
-  const rightText =
-    displayWidth(detail + kept) <= room + 1
-      ? detail + kept
-      : `${truncate(detail, Math.max(0, room - displayWidth(kept)))}${kept}`;
-  let right = rightText === "" ? "" : ` ${rightText} `;
-  let dashes = CARD_WIDTH - 4 - displayWidth(name.text) - displayWidth(right);
-  if (dashes < 1) {
-    right = ` ${truncate(
-      rightText,
-      Math.max(0, CARD_WIDTH - 7 - displayWidth(name.text)),
-    )} `;
-    dashes = Math.max(
-      1,
-      CARD_WIDTH - 4 - displayWidth(name.text) - displayWidth(right),
-    );
-  }
+  // plan and source first, then the lane label, and never the markers.
+  const title = `${truncate(
+    name.text.trimEnd(),
+    CARD_WIDTH - 8 - displayWidth(markers),
+  )} `;
+  const room = CARD_WIDTH - 7 - displayWidth(title);
+  const fittedDetail = truncate(
+    detail,
+    markers ? room - displayWidth(` · ${markers}`) : room,
+  );
+  const rightText = [fittedDetail, markers].filter(Boolean).join(" · ");
+  const right = rightText === "" ? "" : ` ${rightText} `;
+  const dashes = CARD_WIDTH - 4 - displayWidth(title) - displayWidth(right);
   return [
     { text: "╭─", style: borderStyle },
-    name,
+    { ...name, text: title },
     { text: "─".repeat(dashes), style: borderStyle },
     { text: right, style: "dim" },
     { text: "─╮", style: borderStyle },
