@@ -289,6 +289,15 @@ function providerStateRows(
       remedy: NONE,
     });
   }
+  if (provider.state.signInFallback) {
+    rows.push({
+      ...providerColumns(provider),
+      scope: "all",
+      kind: "sign_in_fallback",
+      detail: `default Codex home needs sign-in${DETAIL_SEPARATOR}reading from ${provider.source ?? "the Pi login"}`,
+      remedy: "codex login",
+    });
+  }
   const unresolved = joinIds(provider.quotaSemantics?.unresolvedWindowIds);
   if (unresolved) {
     rows.push({

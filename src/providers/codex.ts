@@ -854,28 +854,47 @@ async function fetchQuotaWithDependencies(
       }
     }
 
+    // A Pi answer stands in for the home's own login when that login exists
+    // and did not answer, or when listed homes make the empty home a lane of
+    // its own. A Pi-only setup has no home to sign in to.
+    const standsIn =
+      credentialState.status !== "missing" || codexListedHomes() !== undefined;
+    const markFallback = (report: ProviderQuota): ProviderQuota => {
+      if (standsIn) {
+        report.state.signInFallback = {
+          sameAccount:
+            nativeAccountId !== undefined && nativeAccountId === piAccountId,
+        };
+      }
+      return report;
+    };
+
     piCredentialTried = piCandidates.length > 0;
     const piSelection = await selectCredential(piCandidates, (candidate) =>
       attemptCodexCandidate(candidate.credential),
     );
     appendSelectionAttempts(attempts, piSelection);
     if (piSelection.outcome === "quota") {
-      return codexSuccessReport(
-        piSelection.result!,
-        PI_CODEX_CREDENTIAL_SOURCE,
-        attempts,
-        piAccountId,
+      return markFallback(
+        codexSuccessReport(
+          piSelection.result!,
+          PI_CODEX_CREDENTIAL_SOURCE,
+          attempts,
+          piAccountId,
+        ),
       );
     }
     if (piSelection.outcome === "transient") {
       // The Pi entry is this reading's source; a rejected native login is not.
-      return codexFailureReport(
-        piSelection.transientError ?? finalError,
-        piSelection.retryAfter,
-        attempts,
-        PI_CODEX_CREDENTIAL_SOURCE,
-        laneCacheKey,
-        piAccountId ? [piAccountId] : [],
+      return markFallback(
+        codexFailureReport(
+          piSelection.transientError ?? finalError,
+          piSelection.retryAfter,
+          attempts,
+          PI_CODEX_CREDENTIAL_SOURCE,
+          laneCacheKey,
+          piAccountId ? [piAccountId] : [],
+        ),
       );
     }
     if (piSelection.outcome === "all_rejected") {

@@ -409,6 +409,13 @@ export type ProviderQuota = {
      * (kept in default `--json` when this is set) says when it was taken.
      */
     reused?: true;
+    /**
+     * Codex only: the selected home's own login did not answer, so this
+     * reading comes from the Pi login in `source` and that home needs a
+     * sign-in. `sameAccount` is false unless both logins store the same
+     * account id, so a name configured for the home must not label this reading.
+     */
+    signInFallback?: { sameAccount: boolean };
   };
   attempts?: SourceAttempt[];
   /**

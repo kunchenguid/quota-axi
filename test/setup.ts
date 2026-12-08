@@ -12,6 +12,8 @@ for (const name of [
   "ALL_PROXY",
   "all_proxy",
   "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+  // Extra Codex homes opted into by the host must not add lanes to fixtures.
+  "QUOTA_AXI_CODEX_HOMES",
 ]) {
   delete process.env[name];
 }

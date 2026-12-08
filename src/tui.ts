@@ -968,6 +968,11 @@ function staleAge(
 
 function cardNotes(provider: ProviderQuota, generatedAtMs: number): string[] {
   const notes: string[] = [];
+  const fallback = provider.state.signInFallback;
+  if (fallback) {
+    notes.push("default Codex home needs sign-in", "fell back to the Pi login");
+    notes.push("run: codex login");
+  }
   if (provider.state.status === "stale") {
     notes.push(
       `last refreshed ${staleAge(provider.state.refreshedAt, generatedAtMs)}`,
@@ -1324,7 +1329,12 @@ function accountCardLines(
   provider: ProviderQuota,
   border: "border" | "borderDim",
 ): Line[] {
-  const accountKey = configuredAccountKey(provider);
+  // A fallback reading is not the lane's own account, so its lane id would
+  // name the wrong one.
+  const accountKey =
+    provider.state.signInFallback?.sameAccount === false
+      ? undefined
+      : configuredAccountKey(provider);
   if (!accountKey) return [];
   return [
     interior(

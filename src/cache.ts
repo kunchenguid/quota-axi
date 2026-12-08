@@ -926,6 +926,7 @@ function toCacheProvider(provider: ProviderQuota): CachedProvider | undefined {
         stale: false,
         refreshedAt: provider.state.refreshedAt,
         untrustedWindowIds: provider.state.untrustedWindowIds,
+        signInFallback: provider.state.signInFallback,
         sourcesTried: provider.state.sourcesTried,
       },
     },
@@ -1106,6 +1107,11 @@ function normalizeCachedProvider(
   if (refreshedAt) snapshot.state.refreshedAt = refreshedAt;
   if (untrustedWindowIds)
     snapshot.state.untrustedWindowIds = untrustedWindowIds;
+  const sameAccount = booleanValue(
+    objectValue(state.signInFallback)?.sameAccount,
+  );
+  if (sameAccount !== undefined)
+    snapshot.state.signInFallback = { sameAccount };
   if (credits) snapshot.credits = credits;
   const subscription = stringValue(data.subscription);
   if (subscription && CREDENTIAL_CONTEXT_ID.test(subscription))

@@ -1,0 +1,175 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * The default Codex home's sign-in is refused and the Pi login answers for it.
+ * The card must name the account it shows, not the home that failed.
+ */
+
+let root: string;
+
+beforeEach(() => {
+  vi.resetModules();
+  root = mkdtempSync(join(tmpdir(), "quota-axi-codex-fallback-"));
+  vi.stubEnv("CODEX_HOME", join(root, "selected"));
+  vi.stubEnv("QUOTA_AXI_CODEX_HOMES", join(root, "work"));
+  vi.stubEnv("PI_CODING_AGENT_DIR", join(root, "pi"));
+  vi.stubEnv("XDG_CACHE_HOME", join(root, "cache"));
+  vi.stubEnv("XDG_CONFIG_HOME", join(root, "config"));
+  vi.doMock("../src/lib/process.js", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../src/lib/process.js")>()),
+    findCommandPath: vi.fn(async () => undefined),
+    terminateChild: vi.fn(),
+  }));
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, init: RequestInit) => {
+      const token = (new Headers(init.headers).get("authorization") ?? "")
+        .replace("Bearer ", "")
+        .split("-")[0];
+      if (token === "rejected") return new Response(null, { status: 401 });
+      return new Response(
+        JSON.stringify({
+          plan_type: "business",
+          account_id: `acct-${token}`,
+          rate_limit: {
+            primary_window: { used_percent: 40, reset_after_seconds: 3600 },
+          },
+        }),
+      );
+    }),
+  );
+  mkdirSync(join(root, "config", "quota-axi"), { recursive: true });
+  writeFileSync(
+    join(root, "config", "quota-axi", "config.json"),
+    JSON.stringify({
+      tui: {
+        accountLabels: {
+          [join(root, "selected")]: "Personal",
+          [join(root, "work")]: "Work",
+        },
+      },
+    }),
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.doUnmock("../src/lib/process.js");
+  rmSync(root, { recursive: true, force: true });
+});
+
+function writeHome(name: string, token: string, accountId: string): void {
+  mkdirSync(join(root, name), { recursive: true });
+  writeFileSync(
+    join(root, name, "auth.json"),
+    JSON.stringify({
+      tokens: { access_token: token, account_id: accountId },
+    }),
+  );
+}
+
+function writePiLogin(token: string, accountId: string): void {
+  mkdirSync(join(root, "pi"), { recursive: true });
+  writeFileSync(
+    join(root, "pi", "auth.json"),
+    JSON.stringify({
+      "openai-codex": {
+        type: "oauth",
+        access: token,
+        accountId,
+        expires: Date.now() + 3_600_000,
+      },
+    }),
+  );
+}
+
+async function run(...flags: string[]): Promise<string> {
+  const { quotaCommand } = await import("../src/commands.js");
+  return quotaCommand(
+    ["--provider", "codex", "--no-credential-refresh", ...flags],
+    undefined,
+  );
+}
+
+describe("Codex default home that falls back to the Pi login", () => {
+  it("names the account shown and says the home needs a sign-in", async () => {
+    writeHome("selected", "rejected-personal", "acct-personal");
+    writeHome("work", "work-home", "acct-work");
+    writePiLogin("work-pi", "acct-work");
+
+    const tui = await run("--tui", "--once");
+
+    expect(tui).toContain("codex · Work");
+    expect(tui).not.toContain("Personal");
+    expect(tui).toContain("default Codex home needs sign-in");
+    expect(tui).toContain("fell back to the Pi login");
+    expect(tui).toContain("run: codex login");
+    // The failed home's lane id must not name the account either.
+    expect(tui).not.toContain("account codex-home");
+  });
+
+  it("names it the Pi login when no listed home holds that account", async () => {
+    writeHome("selected", "rejected-personal", "acct-personal");
+    writeHome("work", "other-home", "acct-other");
+    writePiLogin("work-pi", "acct-work");
+
+    const tui = await run("--tui", "--once");
+
+    expect(tui).toContain("codex · Pi login");
+    expect(tui).not.toContain("Personal");
+  });
+
+  it("keeps the home's name when the Pi login is the same account", async () => {
+    writeHome("selected", "rejected-work", "acct-work");
+    writeHome("work", "other-home", "acct-other");
+    writePiLogin("work-pi", "acct-work");
+
+    const tui = await run("--tui", "--once");
+
+    expect(tui).toContain("codex · Personal");
+    expect(tui).toContain("default Codex home needs sign-in");
+  });
+
+  it("says so in TOON and JSON", async () => {
+    writeHome("selected", "rejected-personal", "acct-personal");
+    writeHome("work", "work-home", "acct-work");
+    writePiLogin("work-pi", "acct-work");
+
+    expect(await run()).toMatch(
+      /sign_in_fallback,"?default Codex home needs sign-in · reading from pi:openai-codex"?,codex login/,
+    );
+    const json = JSON.parse(await run("--json"));
+    expect(json.providers[0].state.signInFallback).toEqual({
+      sameAccount: false,
+    });
+  });
+
+  it("keeps the notice and the name on a reused cached reading", async () => {
+    writeHome("selected", "rejected-personal", "acct-personal");
+    writeHome("work", "work-home", "acct-work");
+    writePiLogin("work-pi", "acct-work");
+    await run("--max-age", "5m");
+
+    const tui = await run("--tui", "--once", "--max-age", "5m");
+
+    const json = JSON.parse(await run("--json", "--max-age", "5m"));
+    expect(json.providers[0].state.reused).toBe(true);
+    expect(tui).not.toContain("Personal");
+    expect(tui).toContain("default Codex home needs sign-in");
+  });
+
+  it("says nothing when the default home answers", async () => {
+    writeHome("selected", "personal-home", "acct-personal");
+    writeHome("work", "work-home", "acct-work");
+    writePiLogin("work-pi", "acct-work");
+
+    const tui = await run("--tui", "--once");
+
+    expect(tui).toContain("codex · Personal");
+    expect(tui).not.toContain("sign-in");
+  });
+});
