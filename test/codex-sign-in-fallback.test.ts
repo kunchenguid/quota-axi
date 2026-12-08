@@ -269,6 +269,48 @@ describe("Codex default home that falls back to the Pi login", () => {
     expect(tui).not.toContain("needs sign-in");
   });
 
+  it.each([
+    [
+      "moves to another account",
+      "acct-work",
+      "acct-personal",
+      false,
+      "Pi login",
+    ],
+    [
+      "moves to the cached account",
+      "acct-personal",
+      "acct-work",
+      true,
+      "Personal",
+    ],
+    ["no longer names an account", "acct-work", "", false, "Pi login"],
+  ])(
+    "names a cached Pi reading by the current home account when the home %s",
+    async (_case, before, after, sameAccount, name) => {
+      writeHome("selected", "rejected-home", before);
+      writeHome("work", "other-home", "acct-other");
+      writePiLogin("work-pi", "acct-work");
+      await run();
+      writeHome("selected", EXPIRED_TOKEN, after, {
+        refresh_token: "synthetic",
+      });
+      writePiLogin(EXPIRED_TOKEN, "acct-work", {
+        expires: Date.now() - 60_000,
+        refresh: "synthetic",
+      });
+
+      const json = JSON.parse(await run("--json"));
+      const tui = await run("--tui", "--once");
+
+      expect(json.providers[0].state).toMatchObject({
+        status: "stale",
+        signInFallback: { sameAccount, tokenExpired: true },
+      });
+      expect(tui).toContain(`codex · ${name}`);
+    },
+  );
+
   it.each(["missing", "without a token"])(
     "claims nothing about a default home login that is %s",
     async (home) => {
