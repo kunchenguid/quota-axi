@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.72](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.71...quota-axi-v0.1.72) (2026-12-08)
+
+
+### Bug Fixes
+
+* **tui:** keep stale and reused markers on a long card title ([#420](https://github.com/kunchenguid/quota-axi/issues/420)) ([49f91eb](https://github.com/kunchenguid/quota-axi/commit/49f91ebcb0b97c99d389861aaef48fb822c9eee5))
+
 ## [0.1.71](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.70...quota-axi-v0.1.71) (2026-12-03)
 
 
