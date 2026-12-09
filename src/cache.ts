@@ -158,9 +158,9 @@ function codexStampContextId(provider: ProviderQuota): string | undefined {
 /**
  * The Claude profile context a lane reading was taken under. A symbol key,
  * like the Codex stamp, so it survives the quota command's object copies while
- * staying off every serialized surface. Only discovered profile lanes stamp
- * it; a reading without one belongs to the profile this process selects, as it
- * always has.
+ * staying off every serialized surface. Discovered profile lanes and mapped
+ * token readings stamp it; a reading without one belongs to the profile this
+ * process selects.
  */
 const CLAUDE_READING_CONTEXT = Symbol("claudeReadingContext");
 
