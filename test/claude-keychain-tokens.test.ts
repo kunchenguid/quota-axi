@@ -578,6 +578,93 @@ describe("a mapped Keychain token is the lane's fallback credential", () => {
     expect(other.windows).toEqual([]);
   });
 
+  it.each(["token", "stored"])(
+    "prefers current native 429 windows over the %s cache",
+    async (cacheSource) => {
+      profileDir(".claude", "synthetic-personal");
+      const work = profileDir(".claude-work", "synthetic-work");
+      listProfiles(work);
+      tokenItems.set("fixture-tokens/work", "synthetic-inference-only-work");
+      mapTokens([work, "fixture-tokens/work"]);
+      await grant("fixture-tokens/work");
+      if (cacheSource === "stored") await read();
+      rateLimited.set("synthetic-work", "1800");
+      if (cacheSource === "token") {
+        fetchClaudeNativeQuota.mockImplementation(async () => nativeSuccess());
+        await read(["--allow-claude-inference"]);
+      }
+
+      vi.setSystemTime(Date.parse(now) + 180_000);
+      fetchClaudeNativeQuota.mockResolvedValue({
+        kind: "failure",
+        error: "claude_native_rate_limited",
+        status: "rate_limited",
+        retryAfter: "2026-09-15T10:30:00.000Z",
+        windows: [
+          {
+            ...nativeSuccess().windows[0],
+            percentUsed: 100,
+            percentRemaining: 0,
+          },
+        ],
+      });
+      const report = lane(await read(["--allow-claude-inference"]), work);
+      expect(report).toMatchObject({
+        source: "cli",
+        state: { status: "rate_limited", authStatus: "usable" },
+        windows: [{ id: "five_hour", percentUsed: 100, percentRemaining: 0 }],
+      });
+      expect(report.state.stale).not.toBe(true);
+    },
+  );
+
+  it.each([false, true])(
+    "does not assert usability from a scope memo with cached quota: %s",
+    async (cached) => {
+      const work = endedLogin(".claude-work");
+      vi.stubEnv("CLAUDE_CONFIG_DIR", work);
+      tokenItems.set("fixture-tokens/work", "synthetic-inference-only-work");
+      mapTokens([work, "fixture-tokens/work"]);
+      await grant("fixture-tokens/work");
+      fetchClaudeNativeQuota.mockImplementation(async () => nativeSuccess());
+      const [first] = await read(cached ? ["--allow-claude-inference"] : []);
+      expect(first.state.authStatus).toBe("usable");
+
+      vi.setSystemTime(Date.parse(now) + 60_000);
+      const [memo] = await read();
+      expect(memo.state.authStatus).not.toBe("usable");
+      expect(memo.state.status).toBe(cached ? "stale" : "unavailable");
+      fetchClaudeNativeQuota.mockResolvedValue({
+        kind: "failure",
+        error: "claude_native_quota_unavailable",
+        status: "unavailable",
+      });
+      const [rejected] = await read(["--allow-claude-inference"]);
+      expect(rejected.state.authStatus).not.toBe("usable");
+      const calls = fetchClaudeNativeQuota.mock.calls.length;
+      const [replayed] = await read(["--allow-claude-inference"]);
+      expect(replayed.state.authStatus).not.toBe("usable");
+      expect(fetchClaudeNativeQuota).toHaveBeenCalledTimes(calls);
+      expect(usageBearers()).toEqual(["synthetic-inference-only-work"]);
+    },
+  );
+
+  it("does not assert usability after native failure despite a live scope denial", async () => {
+    const work = endedLogin(".claude-work");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", work);
+    tokenItems.set("fixture-tokens/work", "synthetic-inference-only-work");
+    mapTokens([work, "fixture-tokens/work"]);
+    await grant("fixture-tokens/work");
+    fetchClaudeNativeQuota.mockResolvedValue({
+      kind: "failure",
+      error: "claude_native_quota_unavailable",
+      status: "unavailable",
+    });
+    const [report] = await read(["--allow-claude-inference"]);
+    expect(report.state.authStatus).not.toBe("usable");
+    expect(report.windows).toEqual([]);
+  });
+
   it("reports a full-scope mapped token through the usage endpoint without inference", async () => {
     const work = endedLogin(".claude-work");
     vi.stubEnv("CLAUDE_CONFIG_DIR", work);

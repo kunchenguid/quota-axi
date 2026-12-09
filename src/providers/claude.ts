@@ -742,7 +742,7 @@ async function attemptKeychainTokenQuota(
   const tokenAttempt = attempts.length - 1;
   let failure: ClaudeFailure;
   if (claudeUsageScopeDenied(usageKey)) {
-    failure = usageScopeDenialFailure();
+    failure = usageScopeDenialFailure(false);
   } else {
     try {
       const quota = await fetchOauthUsageWithBackoff(credential, usageKey);
@@ -769,7 +769,7 @@ async function attemptKeychainTokenQuota(
       failure = claudeFailureFor(error);
       if (failure.envProfileScopeDenied) {
         recordClaudeUsageScopeDenied(usageKey);
-        failure = usageScopeDenialFailure();
+        failure = usageScopeDenialFailure(true);
       }
     }
   }
@@ -841,8 +841,9 @@ async function attemptKeychainTokenQuota(
     failure: new ClaudeFailure(native.error, {
       status: native.status,
       retryAfter: native.retryAfter,
-      // Only the scope denial proved the token itself is accepted
-      ...(failure.envProfileScopeDenied ? { authUsable: true } : {}),
+      ...(!backoff && native.status === "rate_limited"
+        ? { authUsable: true }
+        : {}),
       staleEligible: true,
       windows: native.windows,
     }),
@@ -852,15 +853,10 @@ async function attemptKeychainTokenQuota(
 
 const NATIVE_QUOTA_UNAVAILABLE = "claude_native_quota_unavailable";
 
-/**
- * The exact usage-scope denial, as a mapped token's verdict. The token is
- * usable for inference, so the lane is not signed out, and its own cached
- * reading may still be served.
- */
-function usageScopeDenialFailure(): ClaudeFailure {
+function usageScopeDenialFailure(authUsable: boolean): ClaudeFailure {
   return new ClaudeFailure("claude_env_usage_scope_unavailable", {
     status: "unavailable",
-    authUsable: true,
+    authUsable,
     envProfileScopeDenied: true,
     staleEligible: true,
   });
@@ -932,6 +928,7 @@ function keychainTokenFailureReport(
     }
     return storedDefinitive ? failedClaudeReport(failure, attempts) : stored;
   }
+  if (failure.windows?.length) return failedClaudeReport(failure, attempts);
   let tokenStale: ProviderQuota | undefined;
   if (failure.staleEligible) {
     try {
