@@ -678,7 +678,7 @@ type ClaudeTokenPass =
       blocked?: string;
     };
 
-const KEYCHAIN_TOKEN_BLOCKED_ERRORS = [
+const KEYCHAIN_BLOCKED_ERRORS = [
   "keychain_access_denied",
   "keychain_prompt_required",
   "keychain_prompt_timeout",
@@ -721,9 +721,7 @@ async function attemptKeychainTokenQuota(
     });
     return {
       kind: "unread",
-      ...(KEYCHAIN_TOKEN_BLOCKED_ERRORS.includes(error)
-        ? { blocked: error }
-        : {}),
+      ...(KEYCHAIN_BLOCKED_ERRORS.includes(error) ? { blocked: error } : {}),
     };
   }
 
@@ -1560,13 +1558,7 @@ async function attemptClaudeQuota(
     (state): state is SkippedCredentialState =>
       state.status === "skipped" &&
       state.source.source === "keychain" &&
-      [
-        "keychain_access_denied",
-        "keychain_prompt_required",
-        "keychain_prompt_timeout",
-        "keychain_presence_check_failed",
-        KEYCHAIN_UNREACHABLE_ERROR,
-      ].includes(state.source.error ?? ""),
+      KEYCHAIN_BLOCKED_ERRORS.includes(state.source.error ?? ""),
   );
   // Stored-only candidates keep the established rule that an unresolved
   // (transient) sibling source must never be hidden behind an earlier
