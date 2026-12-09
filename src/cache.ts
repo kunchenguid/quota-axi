@@ -208,6 +208,31 @@ export function isClaudeTokenReading(provider: ProviderQuota): boolean {
   return (provider as ClaudeTokenScopedQuota)[CLAUDE_TOKEN_SCOPED] === true;
 }
 
+/**
+ * Marks a report that rests on a mapped Keychain token without being that
+ * token's own fresh reading: a lane that fell back to the token's snapshot or
+ * to its profile's stored report after the token was tried, and a published
+ * report that coalesced such a lane. Replacing the token in place changes no
+ * traced file, so fresh reuse must not keep the lane from being read again.
+ */
+const CLAUDE_TOKEN_DEPENDENT = Symbol("claudeTokenDependent");
+
+type ClaudeTokenDependentQuota = ProviderQuota & {
+  [CLAUDE_TOKEN_DEPENDENT]?: true;
+};
+
+export function markClaudeTokenDependent(provider: ProviderQuota): void {
+  (provider as ClaudeTokenDependentQuota)[CLAUDE_TOKEN_DEPENDENT] = true;
+}
+
+/** Whether a mapped Keychain token stands behind any part of this report. */
+export function isClaudeTokenDependent(provider: ProviderQuota): boolean {
+  return (
+    isClaudeTokenReading(provider) ||
+    (provider as ClaudeTokenDependentQuota)[CLAUDE_TOKEN_DEPENDENT] === true
+  );
+}
+
 function codexAccountContextId(accountId?: string): string | undefined {
   return accountId
     ? createHash("sha256")
@@ -763,7 +788,7 @@ function reuseStampsFor(
         (provider) =>
           (provider as TracedQuota)[READING_INPUTS] === inputs &&
           !isCacheExcluded(provider) &&
-          !isClaudeTokenReading(provider) &&
+          !isClaudeTokenDependent(provider) &&
           toCacheProvider(provider),
       )
     )

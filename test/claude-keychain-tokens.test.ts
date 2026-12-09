@@ -126,7 +126,12 @@ async function vendor(url: string, init: RequestInit): Promise<Response> {
   if (url.endsWith("/profile"))
     return new Response(
       JSON.stringify({
-        account: { uuid: `account-${token}`, email: "private@example.invalid" },
+        // Bearers that share the text before a dot hold one subscription
+        account: {
+          uuid: `account-${token.split(".")[0]}`,
+          email: "private@example.invalid",
+        },
+        organization: { uuid: `organization-${token.split(".")[0]}` },
       }),
     );
   if (rateLimited.has(token)) {
@@ -521,6 +526,55 @@ describe("a mapped Keychain token is the lane's fallback credential", () => {
     expect(replaced.state.status).toBe("auth_required");
     expect(replaced.windows).toEqual([]);
     expect(fetchClaudeNativeQuota).not.toHaveBeenCalled();
+  });
+
+  it("never freshly reuses a report that coalesced a mapped-token lane", async () => {
+    // One subscription reached twice: through a profile's own login, and
+    // through the token mapped to a profile whose login has ended
+    const personal = profileDir(".claude-personal", "synthetic-seat.login");
+    const work = endedLogin(".claude-work");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", personal);
+    listProfiles(personal, work);
+    tokenItems.set("fixture-tokens/work", "synthetic-seat.mapped");
+    mapTokens([work, "fixture-tokens/work"]);
+    await grant("fixture-tokens/work");
+    const args = ["--max-age", "2m"];
+    expect(await read(args)).toHaveLength(1);
+    const second = await read(args);
+    expect(second).toHaveLength(1);
+    expect(second[0].state.reused).toBeUndefined();
+
+    // The item now holds another subscription's token, and no traced file
+    // changed: the next read still finds that account instead of hiding it
+    tokenItems.set("fixture-tokens/work", "synthetic-other-seat.mapped");
+    const replaced = await read(args);
+    expect(replaced).toHaveLength(2);
+    expect(lane(replaced, work).state).toMatchObject({ status: "fresh" });
+    expect(lane(replaced, work).state.reused).toBeUndefined();
+  });
+
+  it("never freshly reuses a report that coalesced a lane serving its mapped token's stale reading", async () => {
+    const personal = profileDir(".claude-personal", "synthetic-seat.login");
+    const work = endedLogin(".claude-work");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", personal);
+    listProfiles(personal, work);
+    tokenItems.set("fixture-tokens/work", "synthetic-seat.mapped");
+    mapTokens([work, "fixture-tokens/work"]);
+    await grant("fixture-tokens/work");
+    const args = ["--max-age", "2m"];
+    await read(args);
+
+    // The mapped token is refused, so its lane falls back to the snapshot
+    // that token wrote and folds into the same account's fresh reading
+    rateLimited.set("synthetic-seat.mapped", "1800");
+    const [folded, ...others] = await read(args);
+    expect(others).toEqual([]);
+    expect(folded.state.status).toBe("fresh");
+    const asked = usageBearers().length;
+
+    const [third] = await read(args);
+    expect(third.state.reused).toBeUndefined();
+    expect(usageBearers().length).toBeGreaterThan(asked);
   });
 
   it("asks the usage endpoint once for an inference-only token, then remembers the denial", async () => {

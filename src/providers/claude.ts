@@ -5,6 +5,7 @@ import { join } from "node:path";
 import {
   carrySubscriptionStamp,
   isClaudeTokenReading,
+  markClaudeTokenDependent,
   readCachedClaudeProvider,
   retireCachedContext,
   stampClaudeReadingContext,
@@ -647,13 +648,18 @@ async function fetchClaudeProfileQuota(
       lane,
     );
     if (tokenPass.kind === "success") return tokenPass.report;
-    if (tokenPass.kind === "failure")
-      return keychainTokenFailureReport(
+    if (tokenPass.kind === "failure") {
+      const report = keychainTokenFailureReport(
         tokenPass,
         storedFailureReport(pass.failure),
         pass.failure.definitiveAuth,
         attempts,
       );
+      // Whatever this lane serves instead, the mapped token was its last
+      // word, and a replaced token is invisible to fresh reuse
+      markClaudeTokenDependent(report);
+      return report;
+    }
     // A mapped token that could not be read never saw the account, so a
     // stored login's rejection is not evidence the profile is signed out.
     if (
