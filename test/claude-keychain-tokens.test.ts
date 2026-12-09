@@ -916,9 +916,53 @@ describe("a mapped Keychain token is the lane's fallback credential", () => {
     expect(report.state).toMatchObject({
       error: "keychain_prompt_required",
       reason: "keychain_access_required",
-      remedyCommand: `env -u QUOTA_AXI_CLAUDE_PROFILES CLAUDE_CONFIG_DIR='${work}' quota-axi --provider claude --allow-keychain-prompt`,
+      remedyCommand: `env -u QUOTA_AXI_CLAUDE_PROFILES -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR='${work}' quota-axi --provider claude --allow-keychain-prompt`,
     });
   });
+
+  it.each([false, true])(
+    "grants a mapped sibling despite an inherited env token (default: %s)",
+    async (isDefault) => {
+      const personal = isDefault
+        ? endedLogin(".claude")
+        : profileDir(".claude", "synthetic-personal");
+      const work = endedLogin(".claude-work");
+      const target = isDefault ? personal : work;
+      const selected = isDefault ? work : personal;
+      vi.stubEnv("CLAUDE_CONFIG_DIR", selected);
+      vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-selected-env");
+      listProfiles(personal, work);
+      tokenItems.set("fixture-tokens/target", "synthetic-target");
+      mapTokens([target, "fixture-tokens/target"]);
+
+      const output = JSON.parse(await command(["--full", "--json"]));
+      const report = lane(output.providers, target);
+      const selector = isDefault
+        ? "-u CLAUDE_CONFIG_DIR"
+        : `CLAUDE_CONFIG_DIR='${target}'`;
+      const remedy = `env -u QUOTA_AXI_CLAUDE_PROFILES -u CLAUDE_CODE_OAUTH_TOKEN ${selector} quota-axi --provider claude --allow-keychain-prompt`;
+      expect(report.state.remedyCommand).toBe(remedy);
+      expect(output.help).toContain(
+        `Tell your user: run \`${remedy}\` once and approve Keychain access ("Always Allow") so quota-axi can read live quota for the Claude account ${report.accountKey}.`,
+      );
+      expect(valueReads()).not.toContain("fixture-tokens");
+
+      vi.stubEnv("QUOTA_AXI_CLAUDE_PROFILES", undefined);
+      vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", undefined);
+      vi.stubEnv("CLAUDE_CONFIG_DIR", isDefault ? undefined : target);
+      const [granted] = await read(["--allow-keychain-prompt"]);
+      expect(granted.state.status).toBe("fresh");
+      expect(valueReads()).toContain("fixture-tokens");
+      expect(usageBearers()).toContain("synthetic-target");
+
+      security.mockClear();
+      vi.stubEnv("CLAUDE_CONFIG_DIR", selected);
+      vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-selected-env");
+      listProfiles(personal, work);
+      expect(lane(await read(), target).state.status).toBe("fresh");
+      expect(valueReads()).toContain("fixture-tokens");
+    },
+  );
 
   it("skips the mapped item off macOS and keeps the stored verdict", async () => {
     Object.defineProperty(process, "platform", {

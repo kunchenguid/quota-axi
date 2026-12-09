@@ -247,7 +247,17 @@ function claudeSiblingRefreshRemedy(provider: ProviderQuota): string {
 function keychainAccessRemedy(provider: ProviderQuota): string {
   const locator = claudeSiblingLocator(provider);
   if (!locator) return KEYCHAIN_ACCESS_REMEDY_COMMAND;
-  return `${claudeProfileSelector(locator, [CLAUDE_PROFILES_ENV])} quota-axi --provider claude --allow-keychain-prompt`;
+  const unset = [CLAUDE_PROFILES_ENV];
+  if (
+    provider.attempts?.some(
+      (attempt) =>
+        attempt.source === CLAUDE_TOKEN_KEYCHAIN_SOURCE &&
+        isPromptBlockedKeychainAttempt(attempt),
+    )
+  ) {
+    unset.push("CLAUDE_CODE_OAUTH_TOKEN");
+  }
+  return `${claudeProfileSelector(locator, unset)} quota-axi --provider claude --allow-keychain-prompt`;
 }
 
 /**
