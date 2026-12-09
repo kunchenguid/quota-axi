@@ -763,6 +763,7 @@ function reuseStampsFor(
         (provider) =>
           (provider as TracedQuota)[READING_INPUTS] === inputs &&
           !isCacheExcluded(provider) &&
+          !isClaudeTokenReading(provider) &&
           toCacheProvider(provider),
       )
     )

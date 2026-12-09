@@ -446,6 +446,83 @@ describe("a mapped Keychain token is the lane's fallback credential", () => {
     expect(lane(providers, selected).source).toBe("oauth");
   });
 
+  // The mapped-token cache contract permits same-token stale fallback, but
+  // never fresh reuse: an in-place Keychain replacement changes no traced file.
+  // Distinct vendor observations reject serving the previous token's snapshot.
+  it.each(["flag", "environment"])(
+    "reads mapped native quota again with max-age from %s",
+    async (maxAgeSource) => {
+      profileDir(".claude", "synthetic-personal");
+      const work = endedLogin(".claude-work");
+      listProfiles(work);
+      tokenItems.set("fixture-tokens/work", "synthetic-inference-only-work");
+      mapTokens([work, "fixture-tokens/work"]);
+      await grant("fixture-tokens/work");
+      const args = maxAgeSource === "flag" ? ["--max-age", "2m"] : [];
+      if (maxAgeSource === "environment") vi.stubEnv("QUOTA_AXI_MAX_AGE", "2m");
+      const readQuota = async (inference = true): Promise<ProviderQuota[]> =>
+        JSON.parse(
+          await command([
+            "--json",
+            ...args,
+            ...(inference ? ["--allow-claude-inference"] : []),
+          ]),
+        ).providers;
+      fetchClaudeNativeQuota.mockImplementation(async () => nativeSuccess());
+      const first = await readQuota();
+      const workKey = first.find(
+        (p) => p.windows[0]?.percentRemaining === 96,
+      )!.accountKey;
+      const mapped = (providers: ProviderQuota[]) =>
+        providers.find((p) => p.accountKey === workKey)!;
+      expect(mapped(first).windows[0].percentRemaining).toBe(96);
+      const second = await readQuota();
+      expect(fetchClaudeNativeQuota).toHaveBeenCalledTimes(2);
+      expect(second.every((p) => p.state.reused === undefined)).toBe(true);
+      // A mapped lane disqualifies the whole Claude report, including siblings.
+      expect(
+        usageBearers().filter((t) => t === "synthetic-personal"),
+      ).toHaveLength(2);
+
+      const stale = mapped(await readQuota(false));
+      expect(stale.state.status).toBe("stale");
+      expect(stale.windows[0].percentRemaining).toBe(96);
+      tokenItems.set("fixture-tokens/work", "synthetic-inference-only-rotated");
+      const replaced = mapped(await readQuota(false));
+      expect(replaced.state.status).toBe("unavailable");
+      expect(replaced.state.reused).toBeUndefined();
+      expect(replaced.windows).toEqual([]);
+      const updated = nativeSuccess();
+      updated.windows[0].percentUsed = 70;
+      updated.windows[0].percentRemaining = 30;
+      fetchClaudeNativeQuota.mockResolvedValue(updated);
+      expect(mapped(await readQuota()).windows[0].percentRemaining).toBe(30);
+      expect(fetchClaudeNativeQuota).toHaveBeenCalledTimes(3);
+    },
+  );
+
+  it("never freshly reuses a full-scope mapped-token reading", async () => {
+    const work = endedLogin(".claude-work");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", work);
+    tokenItems.set("fixture-tokens/work", "synthetic-full-scope-work");
+    mapTokens([work, "fixture-tokens/work"]);
+    await grant("fixture-tokens/work");
+    const args = ["--max-age", "2m"];
+    await read(args);
+    const [second] = await read(args);
+    expect(second.state.status).toBe("fresh");
+    expect(second.state.reused).toBeUndefined();
+    expect(usageBearers()).toEqual([
+      "synthetic-full-scope-work",
+      "synthetic-full-scope-work",
+    ]);
+    tokenItems.set("fixture-tokens/work", "synthetic-rejected-replacement");
+    const [replaced] = await read(args);
+    expect(replaced.state.status).toBe("auth_required");
+    expect(replaced.windows).toEqual([]);
+    expect(fetchClaudeNativeQuota).not.toHaveBeenCalled();
+  });
+
   it("asks the usage endpoint once for an inference-only token, then remembers the denial", async () => {
     const work = endedLogin(".claude-work");
     vi.stubEnv("CLAUDE_CONFIG_DIR", work);
