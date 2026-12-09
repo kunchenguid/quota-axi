@@ -112,7 +112,7 @@ function claudeProfileContextId(
  * the profile, the item the user mapped, and a one-way digest of the token
  * that answered. A different token in the same item is a different identity,
  * so a snapshot is never served for a credential that did not produce it. The
- * token never leaves this helper and cannot be recovered from the result.
+ * result contains only the digest, never the token itself.
  */
 export function claudeKeychainTokenContextId(
   profile: ReturnType<typeof claudeProfileLocations>,
