@@ -649,6 +649,43 @@ describe("a mapped Keychain token is the lane's fallback credential", () => {
     },
   );
 
+  it.each([
+    [false, ["--json"]],
+    [true, ["--json"]],
+    [false, []],
+    [true, []],
+  ] as const)(
+    "keeps inference advice honest for memo cache %s and output %j",
+    async (cached, args) => {
+      const work = endedLogin(".claude-work");
+      vi.stubEnv("CLAUDE_CONFIG_DIR", work);
+      tokenItems.set("fixture-tokens/work", "synthetic-inference-only-work");
+      mapTokens([work, "fixture-tokens/work"]);
+      await grant("fixture-tokens/work");
+      const live = await command(["--full", "--json"]);
+      expect(JSON.parse(live).providers[0].state.authStatus).toBe("usable");
+      expect(live).toContain(
+        "is usable but its token cannot read the quota endpoint",
+      );
+      if (cached) {
+        fetchClaudeNativeQuota.mockImplementation(async () => nativeSuccess());
+        await read(["--allow-claude-inference"]);
+      }
+
+      vi.setSystemTime(Date.parse(now) + 60_000);
+      const output = await command(["--full", ...args]);
+      expect(output).toContain(
+        "the Keychain token mapped to the Claude account",
+      );
+      expect(output).toContain("was refused the quota endpoint's scope");
+      expect(output).not.toContain("is usable");
+      expect(output).toContain(
+        "quota-axi --provider claude --allow-claude-inference",
+      );
+      expect(usageBearers()).toEqual(["synthetic-inference-only-work"]);
+    },
+  );
+
   it("does not assert usability after native failure despite a live scope denial", async () => {
     const work = endedLogin(".claude-work");
     vi.stubEnv("CLAUDE_CONFIG_DIR", work);

@@ -465,7 +465,11 @@ function claudeInferenceHelpLine(provider: ProviderQuota): string {
   const subject = mappedTokenScopeDenied(provider)
     ? `the Keychain token mapped to the Claude account ${provider.accountKey ?? "default"}`
     : "the CLAUDE_CODE_OAUTH_TOKEN session";
-  return `Tell your user: ${subject} is usable but its token cannot read the quota endpoint. Running \`${CLAUDE_INFERENCE_REMEDY_COMMAND}\` once reads its five-hour and seven-day quota by spending one bounded native Claude Code startup plus a small inference request; quota-axi never does this by default.`;
+  const verdict =
+    mappedTokenScopeDenied(provider) && provider.state.authStatus !== "usable"
+      ? "was refused the quota endpoint's scope"
+      : "is usable but its token cannot read the quota endpoint";
+  return `Tell your user: ${subject} ${verdict}. Running \`${CLAUDE_INFERENCE_REMEDY_COMMAND}\` once reads its five-hour and seven-day quota by spending one bounded native Claude Code startup plus a small inference request; quota-axi never does this by default.`;
 }
 
 function claudeTokenRefreshHelpLine(provider: ProviderQuota): string {
