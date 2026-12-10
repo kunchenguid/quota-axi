@@ -1069,9 +1069,9 @@ function codexSuccessReport(
  * still store, so a snapshot without a matching stored identity is not served
  * back as this account's stale windows. `credentialKey` is the key of the
  * credential this failed reading speaks for; a stale reading instead names the
- * key of the credential that produced its cached snapshot. A cached
- * `signInFallback` is served only with `homeRefusal`, this run's own verdict
- * on the home login, and is restated from it.
+ * key of the credential that produced its cached snapshot. A cached Pi
+ * reading carries `signInFallback` only with `homeRefusal`, this run's own
+ * verdict on the home login, and the marker is computed from it.
  */
 function codexFailureReport(
   error: string,
@@ -1103,12 +1103,13 @@ function codexFailureReport(
     },
   );
   if (cached && stale) {
-    const { signInFallback, ...state } = stale.state;
+    const state = { ...stale.state };
+    delete state.signInFallback;
     return {
       ...stale,
       state: {
         ...state,
-        ...(signInFallback && homeRefusal
+        ...(homeRefusal && cached.source?.startsWith("pi:")
           ? {
               signInFallback: codexSignInFallback(
                 homeRefusal,
