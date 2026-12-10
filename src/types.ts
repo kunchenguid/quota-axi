@@ -70,7 +70,14 @@ export type ProviderAuthStatus = "usable" | "expired_refreshable" | "unusable";
 export type ProviderStateReason =
   | "keychain_access_required"
   | "credentials_expired"
-  | "inference_opt_in_required";
+  | "inference_opt_in_required"
+  /**
+   * A successful read of an active plan whose vendor response has not
+   * reported its usage windows yet (Muse omits them until the account's first
+   * use in a new window): the empty `windows` is the vendor's answer, not a
+   * failed read, and not a plan without windows. `plan` names the plan.
+   */
+  | "usage_not_yet_reported";
 
 export type QuotaPaceStatus = "ahead" | "on_pace" | "behind" | "unknown";
 

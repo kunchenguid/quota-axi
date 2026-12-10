@@ -1576,6 +1576,85 @@ describe("per-scope selection signal", () => {
     expect(result.quotaSemantics?.status).toBe("unknown");
   });
 
+  it("keeps agy fresh and computes spendPriority when an unused window has no reset or an epoch-0 sentinel", () => {
+    const agyWithUnused5h = provider("agy", [
+      window("gemini_5h", "session", 100, {
+        windowSeconds: FIVE_HOURS_SECONDS,
+      }),
+      window("gemini_weekly", "weekly", 80, {
+        windowSeconds: WEEK_SECONDS,
+        resetsAt: after(3 * DAY_SECONDS),
+      }),
+      window("claude_gpt_5h", "session", 100, {
+        windowSeconds: FIVE_HOURS_SECONDS,
+      }),
+      window("claude_gpt_weekly", "weekly", 100, {
+        windowSeconds: WEEK_SECONDS,
+      }),
+    ]);
+
+    const result = withQuotaSemantics(agyWithUnused5h, GENERATED_AT);
+    expect(result.state.status).toBe("fresh");
+    expect(result.state.stale).toBe(false);
+    const gemini = result.quotaSemantics?.effectiveAvailability.find(
+      (item) => item.scope === "gemini",
+    );
+    expect(gemini?.selection?.status).toBe("known");
+    expect(gemini?.selection?.[SELECTION_SCALAR_KEY]).toBeCloseTo(1.5167, 4);
+    const claudeGpt = result.quotaSemantics?.effectiveAvailability.find(
+      (item) => item.scope === "claude_gpt",
+    );
+    expect(claudeGpt?.selection).toEqual({ status: "unknown" });
+
+    // A legacy cached snapshot carrying a 1970 epoch sentinel on an unused
+    // sibling scope must not mark the whole agy provider stale either.
+    const legacySnapshot = provider("agy", [
+      window("gemini_5h", "session", 95, {
+        windowSeconds: FIVE_HOURS_SECONDS,
+        resetsAt: after(2 * HOUR_SECONDS),
+      }),
+      window("gemini_weekly", "weekly", 90, {
+        windowSeconds: WEEK_SECONDS,
+        resetsAt: after(3 * DAY_SECONDS),
+      }),
+      window("claude_gpt_5h", "session", 100, {
+        windowSeconds: FIVE_HOURS_SECONDS,
+        resetsAt: "1970-01-01T00:00:00.000Z",
+      }),
+      window("claude_gpt_weekly", "weekly", 100, {
+        windowSeconds: WEEK_SECONDS,
+        resetsAt: "1970-01-01T00:00:00.000Z",
+      }),
+    ]);
+    const legacyResult = withQuotaSemantics(legacySnapshot, GENERATED_AT);
+    expect(legacyResult.state.status).toBe("fresh");
+    expect(legacyResult.state.stale).toBe(false);
+    const legacyGemini =
+      legacyResult.quotaSemantics?.effectiveAvailability.find(
+        (item) => item.scope === "gemini",
+      );
+    expect(legacyGemini?.selection?.status).toBe("known");
+    expect(legacyGemini?.selection?.[SELECTION_SCALAR_KEY]).toBeCloseTo(
+      1.9356,
+      4,
+    );
+
+    // Nonzero usage without a reset still fails closed for its own scope.
+    const usedWithoutReset = provider("agy", [
+      window("gemini_5h", "session", 80, {
+        windowSeconds: FIVE_HOURS_SECONDS,
+      }),
+      window("gemini_weekly", "weekly", 90, {
+        windowSeconds: WEEK_SECONDS,
+        resetsAt: after(3 * DAY_SECONDS),
+      }),
+    ]);
+    const usedResult = withQuotaSemantics(usedWithoutReset, GENERATED_AT);
+    expect(
+      usedResult.quotaSemantics?.effectiveAvailability[0]?.selection,
+    ).toEqual({ status: "unknown", unmeasurableWindowIds: ["gemini_5h"] });
+  });
+
   it("bounds Higgsfield credits at included_credits and does not invent a model lane", () => {
     const result = withQuotaSemantics(
       provider("higgsfield", [window("credits", "credits", 99)]),

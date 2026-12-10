@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.1.72](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.71...quota-axi-v0.1.72) (2026-12-08)
+
+
+### Bug Fixes
+
+* **tui:** keep stale and reused markers on a long card title ([#420](https://github.com/kunchenguid/quota-axi/issues/420)) ([49f91eb](https://github.com/kunchenguid/quota-axi/commit/49f91ebcb0b97c99d389861aaef48fb822c9eee5))
+
+## [0.1.71](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.70...quota-axi-v0.1.71) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agy:** preserve active quota signals past epoch reset sentinels ([#408](https://github.com/kunchenguid/quota-axi/issues/408)) ([9fe50cc](https://github.com/kunchenguid/quota-axi/commit/9fe50cc2a66aade6de91de5e2c1078530a34cef9))
+* **muse:** identify usage not yet reported before quota windows open ([#407](https://github.com/kunchenguid/quota-axi/issues/407)) ([ca14f6c](https://github.com/kunchenguid/quota-axi/commit/ca14f6c30d7fdfc60efe4802818e8a6b17285c4e))
+
+## [0.1.70](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.69...quota-axi-v0.1.70) (2026-11-26)
+
+
+### Features
+
+* add opt-in multiple Codex home lanes ([#390](https://github.com/kunchenguid/quota-axi/issues/390)) ([053d364](https://github.com/kunchenguid/quota-axi/commit/053d364b856c2cd469882a53f3aaf27096fa23d8))
+
+
+### Bug Fixes
+
+* **claude:** report expired refreshable --profile-only sessions as soft expiry ([#396](https://github.com/kunchenguid/quota-axi/issues/396)) ([0cd435d](https://github.com/kunchenguid/quota-axi/commit/0cd435d926924fdd9303efaba4a9944801095e66))
+* **providers:** report every DeepSeek wallet instead of one masking scalar ([#280](https://github.com/kunchenguid/quota-axi/issues/280)) ([f44feb3](https://github.com/kunchenguid/quota-axi/commit/f44feb35454b2bc05b5f755d500dfa39014c592f))
+
 ## [0.1.69](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.68...quota-axi-v0.1.69) (2026-10-29)
 
 
