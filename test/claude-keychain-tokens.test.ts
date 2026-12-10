@@ -795,6 +795,22 @@ describe("a mapped Keychain token is the lane's fallback credential", () => {
       expect(replayed.state.stale).not.toBe(true);
       expect(replayed.windows).toEqual([]);
 
+      const bearers = usageBearers().filter(
+        (bearer) => bearer !== "synthetic-personal",
+      );
+      const plain = lane(await read(), work);
+      expect(plain.state).toMatchObject({
+        status: "rate_limited",
+        error: "claude_native_rate_limited",
+        retryAfter: "2026-09-15T10:30:00.000Z",
+      });
+      expect(plain.state.stale).not.toBe(true);
+      expect(plain.windows).toEqual([]);
+      expect(fetchClaudeNativeQuota).toHaveBeenCalledTimes(launched);
+      expect(
+        usageBearers().filter((bearer) => bearer !== "synthetic-personal"),
+      ).toEqual(bearers);
+
       vi.setSystemTime(Date.parse("2026-09-15T10:30:00.001Z"));
       rateLimited.delete("synthetic-work");
       fetchClaudeNativeQuota.mockImplementation(async () => nativeSuccess());
@@ -828,13 +844,18 @@ describe("a mapped Keychain token is the lane's fallback credential", () => {
     expect(refused.state.stale).not.toBe(true);
     expect(refused.windows).toEqual([]);
 
-    // Without the opt-in no inference is replayed, so the refused usage
-    // request still falls back to the token's own snapshot
+    const launched = fetchClaudeNativeQuota.mock.calls.length;
+    const bearers = usageBearers();
     const [plain] = await read();
-    expect(plain).toMatchObject({
-      source: "cache",
-      state: { status: "stale" },
+    expect(plain.state).toMatchObject({
+      status: "rate_limited",
+      error: "claude_native_rate_limited",
+      retryAfter: "2026-09-15T10:30:00.000Z",
     });
+    expect(plain.state.stale).not.toBe(true);
+    expect(plain.windows).toEqual([]);
+    expect(fetchClaudeNativeQuota).toHaveBeenCalledTimes(launched);
+    expect(usageBearers()).toEqual(bearers);
   });
 
   it.each([false, true])(
@@ -863,6 +884,9 @@ describe("a mapped Keychain token is the lane's fallback credential", () => {
       const calls = fetchClaudeNativeQuota.mock.calls.length;
       const [replayed] = await read(["--allow-claude-inference"]);
       expect(replayed.state.authStatus).not.toBe("usable");
+      const [plain] = await read();
+      expect(plain.state.status).toBe(cached ? "stale" : "unavailable");
+      expect(plain.state.error).toBe("claude_env_usage_scope_unavailable");
       expect(fetchClaudeNativeQuota).toHaveBeenCalledTimes(calls);
       expect(usageBearers()).toEqual(["synthetic-inference-only-work"]);
     },

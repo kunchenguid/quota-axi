@@ -802,7 +802,12 @@ async function attemptKeychainTokenQuota(
     // The token an inference then answers with was not superseded by it
     ...(usageRefused ? { degraded: false } : {}),
   };
-  if (!usageRefused || !options.allowClaudeInference)
+  const nativeKey = claudeBackoffKey(contextId, "native");
+  const backoff = usageRefused ? activeClaudeBackoff(nativeKey) : undefined;
+  if (
+    !usageRefused ||
+    (!options.allowClaudeInference && backoff?.kind !== "native_rate_limited")
+  )
     return {
       kind: "failure",
       failure:
@@ -812,9 +817,7 @@ async function attemptKeychainTokenQuota(
       contextId,
     };
 
-  const nativeKey = claudeBackoffKey(contextId, "native");
   attempts.push({ source: "claude-native-inference", status: "failed" });
-  const backoff = activeClaudeBackoff(nativeKey);
   const native = backoff
     ? replayedNativeFailure(backoff)
     : await fetchClaudeNativeQuota({
