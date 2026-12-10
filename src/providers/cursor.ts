@@ -377,6 +377,36 @@ export function normalizeCursorUsage(
     );
   }
 
+  const pooledLimit = numberValue(spend?.pooledLimit);
+  const pooledRemaining = numberValue(spend?.pooledRemaining);
+  const pooledUsed =
+    numberValue(spend?.pooledUsed) ??
+    (pooledLimit !== undefined &&
+    pooledRemaining !== undefined &&
+    pooledRemaining >= 0 &&
+    pooledRemaining <= pooledLimit
+      ? pooledLimit - pooledRemaining
+      : undefined);
+  if (pooledLimit !== undefined && pooledLimit > 0) {
+    windows.push(
+      withRemaining({
+        id: "spend_limit:team_pool",
+        label: "team pool spend limit",
+        kind: "credits",
+        percentUsed:
+          pooledUsed === undefined || pooledUsed < 0
+            ? undefined
+            : clampPercent((pooledUsed / pooledLimit) * 100),
+        spentUsd:
+          pooledUsed === undefined || pooledUsed < 0
+            ? undefined
+            : pooledUsed / 100,
+        limitUsd: pooledLimit / 100,
+        resetsAt: reset,
+      }),
+    );
+  }
+
   const grokBot = grokBotWindow(sandUsage);
   if (grokBot !== undefined) windows.push(grokBot);
 

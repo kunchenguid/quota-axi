@@ -742,6 +742,7 @@ const CURSOR_IDE_WINDOW_IDS = [
   "auto_usage",
   "api_usage",
   "spend_limit",
+  "spend_limit:team_pool",
 ];
 const CURSOR_GROK_BOT_WINDOW_ID = "grok_bot";
 
@@ -759,6 +760,12 @@ function cursorSemantics(
   if (ide.length > 0) {
     effectiveAvailability.push(availability("all_models", ide, generatedAt));
   }
+  const teamSpend = ide.filter(({ id }) => id === "spend_limit:team_pool");
+  if (teamSpend.length > 0) {
+    effectiveAvailability.push(
+      availability("spend:team_pool", teamSpend, generatedAt),
+    );
+  }
   if (grokBot.length > 0) {
     effectiveAvailability.push(availability("grok_bot", grokBot, generatedAt));
   }
@@ -766,14 +773,14 @@ function cursorSemantics(
     return {
       status: "partial",
       description:
-        "Cursor's included, auto, API usage, and spend-limit windows jointly bound every model, so effective remaining is the minimum across those named windows. The Grok Bot weekly window is an independent resource. Unfamiliar windows are not folded into either bound, so they stay unresolved.",
+        "Cursor's included, auto, API usage, and spend-limit windows jointly bound every model, so effective remaining is the minimum across those named windows. The team pool spend scope reports shared budget, not individual availability; on-demand eligibility is unknown. The Grok Bot weekly window is an independent resource. Unfamiliar windows are not folded into either bound, so they stay unresolved.",
       effectiveAvailability,
       unresolvedWindowIds: unresolved.map(({ id }) => id),
     };
   }
   return knownSemantics(
     effectiveAvailability,
-    "Cursor's included, auto, API usage, and spend-limit windows jointly bound every model, so effective remaining is the minimum across those named windows. The Grok Bot weekly window is an independent resource.",
+    "Cursor's included, auto, API usage, and spend-limit windows jointly bound every model, so effective remaining is the minimum across those named windows. The team pool spend scope reports shared budget, not individual availability; on-demand eligibility is unknown. The Grok Bot weekly window is an independent resource.",
   );
 }
 
