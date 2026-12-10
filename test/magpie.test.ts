@@ -6,8 +6,9 @@ import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cacheFilePath } from "../src/lib/fs.js";
 import * as http from "../src/lib/http.js";
-import { quotaCommand } from "../src/commands.js";
+import { authCommand, quotaCommand } from "../src/commands.js";
 import { PROVIDERS } from "../src/providers/index.js";
 import type { QuotaAxiResponse } from "../src/types.js";
 
@@ -30,6 +31,9 @@ const bindings = accounts.map(({ provider, pin, id }) => ({
   provider: provider === "agy-cli" ? "agy" : provider,
   magpieAccountId: pin,
   accountKey: `magpie-${id}`,
+  ...(id === "0" || id === "3" || id === "5"
+    ? { nativeAccountKeys: ["default"] }
+    : {}),
 }));
 const now = new Date("2026-01-12T00:00:00Z");
 const readAt = "2026-01-11T23:59:00.000Z";
@@ -107,7 +111,7 @@ function gateway(usage: unknown[] = quotas, inventory: unknown[] = accounts) {
 async function read(providers = "claude,codex,agy", flags: string[] = []) {
   return JSON.parse(
     await quotaCommand(
-      ["--provider", providers, "--json", ...flags],
+      ["--provider", providers, "--no-credential-refresh", "--json", ...flags],
       undefined,
     ),
   ) as QuotaAxiResponse;
@@ -126,13 +130,18 @@ beforeEach(() => {
   vi.stubEnv("QUOTA_AXI_MAGPIE_CONFIG", join(dir, "config"));
   vi.stubEnv("XDG_CACHE_HOME", dir);
   for (const id of ["claude", "codex", "agy"] as const) {
-    vi.spyOn(PROVIDERS[id], "fetchQuota").mockRejectedValue(
-      Error("unexpected native read"),
-    );
+    vi.spyOn(PROVIDERS[id], "fetchQuota").mockResolvedValue({
+      provider: id,
+      source: "unavailable",
+      windows: [],
+      state: { status: "auth_required", stale: false },
+    });
+    vi.spyOn(PROVIDERS[id], "inspectAuth").mockResolvedValue({
+      provider: id,
+      sources: [{ source: "oauth", status: "missing" }],
+    });
     if (PROVIDERS[id].discoverAccounts)
-      vi.spyOn(PROVIDERS[id], "discoverAccounts").mockRejectedValue(
-        Error("unexpected native discovery"),
-      );
+      vi.spyOn(PROVIDERS[id], "discoverAccounts").mockResolvedValue(undefined);
   }
 });
 afterEach(() => {
@@ -143,19 +152,116 @@ afterEach(() => {
   process.exitCode = undefined;
 });
 describe("Magpie subscription quota", () => {
+  it.each(["claude", "codex"] as const)(
+    "publishes direct %s accounts and replaces only the native account bound to Magpie",
+    async (provider) => {
+      const binding = bindings.find((entry) => entry.provider === provider)!;
+      config.accounts = [{ ...binding, nativeAccountKeys: ["native-bound"] }];
+      saveConfig();
+      const requests = gateway();
+      vi.mocked(PROVIDERS[provider].discoverAccounts!).mockResolvedValue(
+        ["native-bound", "native-direct"].map((accountKey) => ({
+          accountKey,
+          fetchQuota: async () => ({
+            provider,
+            source: "oauth",
+            windows: [],
+            state: { status: "fresh", stale: false },
+          }),
+          inspectAuth: async () => ({
+            provider,
+            sources: [{ source: "oauth", status: "available" }],
+          }),
+        })),
+      );
+      const report = await read(provider);
+      expect(report.providers.map(({ accountKey }) => accountKey)).toEqual([
+        binding.accountKey,
+        "native-direct",
+      ]);
+      const auth = JSON.parse(
+        await authCommand(["--provider", provider, "--json"], undefined),
+      );
+      expect(auth.auth).toEqual([
+        {
+          provider,
+          accountKey: binding.accountKey,
+          sources: [{ source: "magpie", status: "available" }],
+        },
+        {
+          provider,
+          accountKey: "native-direct",
+          sources: [{ source: "oauth", status: "available" }],
+        },
+      ]);
+      expect(
+        requests.mock.calls.map(([url]) => new URL(url).pathname).sort(),
+      ).toEqual([
+        "/v1/magpie/accounts",
+        "/v1/magpie/accounts",
+        "/v1/magpie/quotas",
+      ]);
+    },
+  );
+
+  it("keeps an unbound selected login and reports an unavailable gateway account in both commands", async () => {
+    config.accounts = [{ ...bindings[0], nativeAccountKeys: [] }];
+    saveConfig();
+    gateway(quotas, [{ ...accounts[0], id: { toString: null } }]);
+    vi.mocked(PROVIDERS.claude.fetchQuota).mockResolvedValue({
+      provider: "claude",
+      source: "oauth",
+      windows: [],
+      state: { status: "fresh", stale: false },
+    });
+    vi.mocked(PROVIDERS.claude.inspectAuth).mockResolvedValue({
+      provider: "claude",
+      sources: [{ source: "oauth", status: "available" }],
+    });
+    const quota = await read("claude");
+    expect(
+      quota.providers.map(({ accountKey, state }) => [
+        accountKey,
+        state.status,
+      ]),
+    ).toEqual([
+      ["magpie-0", "unavailable"],
+      ["default", "fresh"],
+    ]);
+    const auth = JSON.parse(
+      await authCommand(["--provider", "claude", "--json"], undefined),
+    );
+    expect(auth.auth).toEqual([
+      {
+        provider: "claude",
+        accountKey: "magpie-0",
+        sources: [
+          {
+            source: "magpie",
+            status: "error",
+            error: "magpie_account_unavailable",
+          },
+        ],
+      },
+      {
+        provider: "claude",
+        accountKey: "default",
+        sources: [{ source: "oauth", status: "available" }],
+      },
+    ]);
+  });
+
   it.each([["--json"], ["--tui", "--once"]])(
-    "ignores invalid native Codex homes for managed quota reads with %j",
+    "keeps gateway reads available with an invalid native Codex home and %j",
     async (...flags) => {
       vi.stubEnv("QUOTA_AXI_CODEX_HOMES", "relative-codex-home");
       const http = gateway();
       const result = await quotaCommand(
-        ["--provider", "codex", ...flags],
+        ["--provider", "codex", "--no-credential-refresh", ...flags],
         undefined,
       );
       expect(result).toContain("75");
       expect(http).toHaveBeenCalledTimes(2);
-      expect(PROVIDERS.codex.fetchQuota).not.toHaveBeenCalled();
-      expect(PROVIDERS.codex.discoverAccounts).not.toHaveBeenCalled();
     },
   );
 
@@ -173,11 +279,7 @@ describe("Magpie subscription quota", () => {
     expect(PROVIDERS.codex.fetchQuota).not.toHaveBeenCalled();
   });
 
-  it("joins six subscriptions by exact identity, preserves bounds and bypasses native caches", async () => {
-    // Native multi-account selectors must not add lanes to managed families.
-    vi.stubEnv("QUOTA_AXI_CODEX_HOMES", join(dir, "native-codex"));
-    vi.stubEnv("QUOTA_AXI_CLAUDE_PROFILES", join(dir, "native-claude"));
-    vi.stubEnv("QUOTA_AXI_CLAUDE_SWAP", "1");
+  it("joins six subscriptions by exact identity, preserves bounds and leaves gateway results out of the cache", async () => {
     const http = gateway([...quotas].reverse(), [...accounts].reverse());
     const report = await read(undefined, ["--max-age", "10m", "--full"]);
     expect(report.schemaVersion).toBe(6);
@@ -210,7 +312,7 @@ describe("Magpie subscription quota", () => {
       }),
     ]);
     expect(http).toHaveBeenCalledTimes(2);
-    expect(existsSync(join(dir, "quota-axi"))).toBe(false);
+    expect(existsSync(cacheFilePath())).toBe(false);
     expect(JSON.stringify(report)).not.toContain("fixture-gateway-key");
     const compact = await read("agy");
     expect(compact.providers[0].state.refreshedAt).toBe(readAt);
@@ -338,7 +440,7 @@ describe("Magpie subscription quota", () => {
       ),
     ).toBe(true);
   });
-  it("returns per-account failures on rejected or oversized responses without reading native credentials", async () => {
+  it("returns per-account gateway failures on rejected or oversized responses", async () => {
     for (const [status, length, code] of [
       [403, 18, "magpie_http_403"],
       [200, 300_000, "response_too_large"],
@@ -470,10 +572,18 @@ describe("Magpie subscription quota", () => {
       saveConfig();
       const result = await promisify(execFile)(
         process.execPath,
-        ["dist/bin/quota-axi.js", "--provider", "agy", "--json"],
+        [
+          "dist/bin/quota-axi.js",
+          "--provider",
+          "agy",
+          "--no-credential-refresh",
+          "--json",
+        ],
         {
           env: {
             HOME: dir,
+            USERPROFILE: dir,
+            PATH: "",
             XDG_CACHE_HOME: dir,
             QUOTA_AXI_MAGPIE_CONFIG: join(dir, "config"),
             NODE_USE_ENV_PROXY: "1",
@@ -521,7 +631,6 @@ describe("Magpie subscription quota", () => {
       ["codex-home"],
     ]);
     expect(requests).toHaveBeenCalledTimes(2);
-    expect(PROVIDERS.codex.fetchQuota).toHaveBeenCalledOnce();
   });
   it.each([
     "default",
@@ -553,6 +662,19 @@ describe("Magpie subscription quota", () => {
       /duplicate account binding/,
     );
     expect(http).not.toHaveBeenCalled();
+  });
+
+  it("rejects two Magpie bindings for the same native account", async () => {
+    config.accounts = [
+      bindings[0],
+      { ...bindings[1], nativeAccountKeys: ["default"] },
+    ];
+    saveConfig();
+    const requests = gateway();
+    await expect(read("claude")).rejects.toThrow(
+      "duplicate native account binding",
+    );
+    expect(requests).not.toHaveBeenCalled();
   });
   it("rejects unsafe endpoints and duplicate bindings before sending credentials", async () => {
     const http = gateway();

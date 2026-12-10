@@ -39,7 +39,12 @@ import {
 } from "./providers/accounts.js";
 import { failedProvider } from "./providers/common.js";
 import { claudeSwapEnabled } from "./providers/claude-swap.js";
-import { magpieConfigFor, magpieReadings } from "./providers/magpie.js";
+import {
+  magpieAuth,
+  magpieConfigFor,
+  magpieReadings,
+  magpieReplacesNativeAccount,
+} from "./providers/magpie.js";
 import { PROVIDERS } from "./providers/index.js";
 import {
   quotaJsonReport,
@@ -385,11 +390,10 @@ export async function authCommand(
     throw new AxiError(
       "--max-age is only supported by the quota and models commands",
       "VALIDATION_ERROR",
-      ["auth always reads the credential stores on disk"],
+      ["auth always checks the configured credential sources"],
     );
   }
-  // `auth` reports the credential state that is on disk right now, so it never
-  // delegates a refresh even when the quota path would.
+  // Auth checks current credential sources without delegating a refresh.
   const options: ProviderOptions = {
     allowKeychainPrompt: flags.allowKeychainPrompt,
     refreshCredentials: false,
@@ -459,14 +463,15 @@ export async function fetchQuota(
   const writesCache = options.credentialMode !== "profile-only" && !snapshot;
   const config = writesCache ? magpieConfigFor(providers) : undefined;
   const bindings = config?.accounts ?? [];
-  const managed = new Set<ProviderId>(bindings.map((a) => a.provider));
-  const nativeProviders = providers.filter((p) => !managed.has(p));
+  const providersWithoutMagpie = providers.filter(
+    (p) => !bindings.some((account) => account.provider === p),
+  );
   validateCodexHomes(
-    nativeProviders,
+    providersWithoutMagpie,
     options.credentialMode === "profile-only",
   );
   if (!snapshot && !claudeSwapEnabled())
-    validateClaudeProfiles(nativeProviders, options);
+    validateClaudeProfiles(providersWithoutMagpie, options);
   // Providers a lock holder already cached, so the report-wide write below
   // does not stamp them a second time
   const cached = new Set<ProviderId>();
@@ -474,7 +479,6 @@ export async function fetchQuota(
     config && bindings.length ? magpieReadings(config) : undefined,
     Promise.all(
       providers.map((provider) => {
-        if (managed.has(provider)) return [];
         if (snapshot) return snapshotReadings(provider, snapshot);
         return readProvider(
           provider,
@@ -490,22 +494,27 @@ export async function fetchQuota(
   // stamp taken before the request would read an unopened window as
   // `future_cycle_start` by the request latency.
   const generatedAt = nowIso();
-  const fetched = providers.flatMap((provider, index) =>
-    gateway && managed.has(provider)
+  const nativeResults = native.map((readings) =>
+    readings.map((reading) => withQuotaSemantics(reading, generatedAt)),
+  );
+  const results = providers.flatMap((provider, index) => [
+    ...(gateway
       ? bindings
           .filter((a) => a.provider === provider)
-          .map((a) => gateway(a, Date.parse(generatedAt)))
-      : native[index],
-  );
-  const results = fetched.map((provider) =>
-    withQuotaSemantics(provider, generatedAt),
-  );
+          .map((a) =>
+            withQuotaSemantics(
+              gateway(a, Date.parse(generatedAt)),
+              generatedAt,
+            ),
+          )
+      : []),
+    ...nativeResults[index].filter(
+      (report) => !magpieReplacesNativeAccount(config, report),
+    ),
+  ]);
   if (writesCache) {
     writeCachedProvidersBestEffort(
-      results.filter(
-        (provider) =>
-          !managed.has(provider.provider) && !cached.has(provider.provider),
-      ),
+      nativeResults.flat().filter((report) => !cached.has(report.provider)),
       generatedAt,
     );
   }
@@ -629,15 +638,26 @@ async function inspectAuth(
   providers: ProviderId[],
   options: ProviderOptions,
 ): Promise<AuthProviderReport[]> {
-  validateClaudeProfiles(providers, options);
-  validateCodexHomes(providers, options.credentialMode === "profile-only");
-  const reports = (
-    await Promise.all(
+  const config = snapshotFile() ? undefined : magpieConfigFor(providers);
+  const providersWithoutMagpie = providers.filter(
+    (p) => !config?.accounts.some((account) => account.provider === p),
+  );
+  validateClaudeProfiles(providersWithoutMagpie, options);
+  validateCodexHomes(providersWithoutMagpie, false);
+  const [gateway, native] = await Promise.all([
+    config?.accounts.length ? magpieAuth(config) : [],
+    Promise.all(
       providers.map((provider) =>
         inspectAccountAuth(PROVIDERS[provider], options),
       ),
-    )
-  ).flat();
+    ),
+  ]);
+  const reports = providers.flatMap((provider, index) => [
+    ...gateway.filter((report) => report.provider === provider),
+    ...native[index].filter(
+      (report) => !magpieReplacesNativeAccount(config, report),
+    ),
+  ]);
   return reports.some((report) => report.accountKey)
     ? reports.map((report) => ({
         ...report,

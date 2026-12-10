@@ -5,7 +5,12 @@ import { providerFetch, readBoundedResponseBody } from "../lib/http.js";
 import { userConfigFilePath } from "../lib/user-config.js";
 import { isAccountKey } from "../types.js";
 import { usableLiteralSecret } from "../lib/secret.js";
-import type { ProviderId, ProviderQuota, QuotaWindow } from "../types.js";
+import type {
+  AuthProviderReport,
+  ProviderId,
+  ProviderQuota,
+  QuotaWindow,
+} from "../types.js";
 import { servableStaleWindows } from "./common.js";
 
 const CONFIG_ENV = "QUOTA_AXI_MAGPIE_CONFIG";
@@ -19,6 +24,7 @@ type Binding = {
   provider: Provider;
   accountKey: string;
   magpieAccountId: string;
+  nativeAccountKeys: string[];
   label?: string;
 };
 type Config = {
@@ -85,6 +91,7 @@ export function magpieConfigFor(providers: ProviderId[]): Config | undefined {
     configError("accounts must be a nonempty array");
   const keys = new Set<string>();
   const pins = new Set<string>();
+  const nativeKeys = new Set<string>();
   const accounts: Binding[] = data.accounts.map((binding: unknown) => {
     if (
       !record(binding) ||
@@ -113,6 +120,17 @@ export function magpieConfigFor(providers: ProviderId[]): Config | undefined {
       configError("duplicate account binding");
     pins.add(binding.magpieAccountId);
     keys.add(key);
+    const nativeAccountKeys =
+      binding.nativeAccountKeys === undefined ? [] : binding.nativeAccountKeys;
+    if (!Array.isArray(nativeAccountKeys))
+      configError("nativeAccountKeys must be an array of native account keys");
+    for (const nativeKey of nativeAccountKeys) {
+      if (!isAccountKey(nativeKey) || nativeKey.startsWith("magpie-"))
+        configError("invalid native account key");
+      const id = binding.provider + "/" + nativeKey;
+      if (nativeKeys.has(id)) configError("duplicate native account binding");
+      nativeKeys.add(id);
+    }
     if (
       binding.label !== undefined &&
       (typeof binding.label !== "string" ||
@@ -124,6 +142,7 @@ export function magpieConfigFor(providers: ProviderId[]): Config | undefined {
       provider: binding.provider,
       accountKey: binding.accountKey,
       magpieAccountId: binding.magpieAccountId,
+      nativeAccountKeys,
       ...(typeof binding.label === "string" ? { label: binding.label } : {}),
     };
   });
@@ -135,6 +154,19 @@ export function magpieConfigFor(providers: ProviderId[]): Config | undefined {
     ),
     maxReadingAgeSeconds,
   };
+}
+
+export function magpieReplacesNativeAccount(
+  config: Config | undefined,
+  report: Pick<ProviderQuota, "provider" | "accountKey">,
+): boolean {
+  return (
+    config?.accounts.some(
+      (binding) =>
+        binding.provider === report.provider &&
+        binding.nativeAccountKeys.includes(report.accountKey ?? "default"),
+    ) ?? false
+  );
 }
 
 function isLoopback(url: URL): boolean {
@@ -203,10 +235,10 @@ function failure(
   };
 }
 
-/** Resolve inventory pins anew on each call. Quotas carry user + provider, never the pin. */
-export async function magpieReadings(
+async function withGatewayKey<T>(
   config: Config,
-): Promise<(binding: Binding, now: number) => ProviderQuota> {
+  read: (token: string) => Promise<T>,
+): Promise<T | string> {
   try {
     const bytes = await readBoundedFile(config.tokenFile, 8192).catch(
       (error: unknown) => {
@@ -222,49 +254,90 @@ export async function magpieReadings(
         ? usableLiteralSecret(bytes.toString("utf8").trim())
         : undefined;
     if (!token) throw new GatewayFailure("magpie_token_invalid");
-    const [inventory, quotas] = await Promise.all([
+    return await read(token);
+  } catch (error) {
+    return error instanceof GatewayFailure
+      ? error.message
+      : "magpie_read_failed";
+  }
+}
+
+function resolveAccount(
+  binding: Binding,
+  inventory: Row[],
+): { user: string } | { error: string } {
+  const wire = wireProviders[binding.provider];
+  const profiles = inventory.filter(
+    (profile) => profile.provider === wire && profile.kind === "account",
+  );
+  const pins = profiles.filter(
+    (profile) => profile.pin === binding.magpieAccountId,
+  );
+  const [account] = pins;
+  if (
+    pins.length !== 1 ||
+    (typeof account.id !== "string" && typeof account.id !== "number") ||
+    account.pin !== wire + "/" + account.id ||
+    typeof account.user !== "string" ||
+    !account.user.trim() ||
+    account.on !== true
+  )
+    return { error: "magpie_account_unavailable" };
+  if (profiles.filter((profile) => profile.user === account.user).length !== 1)
+    return { error: "magpie_ambiguous_account" };
+  return { user: account.user };
+}
+
+export async function magpieAuth(
+  config: Config,
+): Promise<AuthProviderReport[]> {
+  const inventory = await withGatewayKey(config, (token) =>
+    readList(config.endpoint, "accounts", token),
+  );
+  return config.accounts.map((binding) => {
+    const account =
+      typeof inventory === "string"
+        ? { error: inventory }
+        : resolveAccount(binding, inventory);
+    return {
+      provider: binding.provider,
+      accountKey: binding.accountKey,
+      sources: [
+        "error" in account
+          ? { source: "magpie", status: "error", error: account.error }
+          : { source: "magpie", status: "available" },
+      ],
+    };
+  });
+}
+
+/** Resolve inventory pins anew on each call. Quotas carry user + provider, never the pin. */
+export async function magpieReadings(
+  config: Config,
+): Promise<(binding: Binding, now: number) => ProviderQuota> {
+  const lists = await withGatewayKey(config, (token) =>
+    Promise.all([
       readList(config.endpoint, "accounts", token),
       readList(config.endpoint, "quotas", token),
-    ]);
-    return (binding, now) => {
-      const wire = wireProviders[binding.provider];
-      const profiles = inventory.filter(
-        (profile) => profile.provider === wire && profile.kind === "account",
-      );
-      const pins = profiles.filter(
-        (profile) => profile.pin === binding.magpieAccountId,
-      );
-      const account = pins[0];
-      if (
-        pins.length !== 1 ||
-        !account ||
-        account.pin !== wire + "/" + account.id ||
-        typeof account.user !== "string" ||
-        !account.user.trim() ||
-        account.on !== true
-      )
-        return failure(binding, "magpie_account_unavailable");
-      const matches = quotas.filter(
-        (quota) =>
-          quota.provider === wire &&
-          quota.kind === "subscription" &&
-          !quota.from &&
-          quota.user === account.user,
-      );
-      if (
-        profiles.filter((profile) => profile.user === account.user).length !==
-          1 ||
-        matches.length > 1
-      )
-        return failure(binding, "magpie_ambiguous_account");
-      if (!matches.length) return failure(binding, "magpie_quota_missing");
-      return reading(binding, matches[0], now, config.maxReadingAgeSeconds);
-    };
-  } catch (error) {
-    const code =
-      error instanceof GatewayFailure ? error.message : "magpie_read_failed";
-    return (binding) => failure(binding, code, "error");
-  }
+    ]),
+  );
+  if (typeof lists === "string")
+    return (binding) => failure(binding, lists, "error");
+  const [inventory, quotas] = lists;
+  return (binding, now) => {
+    const account = resolveAccount(binding, inventory);
+    if ("error" in account) return failure(binding, account.error);
+    const matches = quotas.filter(
+      (quota) =>
+        quota.provider === wireProviders[binding.provider] &&
+        quota.kind === "subscription" &&
+        !quota.from &&
+        quota.user === account.user,
+    );
+    if (matches.length > 1) return failure(binding, "magpie_ambiguous_account");
+    if (!matches.length) return failure(binding, "magpie_quota_missing");
+    return reading(binding, matches[0], now, config.maxReadingAgeSeconds);
+  };
 }
 
 function timestamp(value: unknown): string | undefined {
