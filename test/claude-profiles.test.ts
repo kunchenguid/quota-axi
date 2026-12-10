@@ -571,6 +571,7 @@ describe("Claude profile lane refresh and remedies", () => {
   });
 
   it("asks for a sibling's Keychain grant with a command that selects only that profile", async () => {
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-personal");
     const work = join(home, ".claude-work");
     mkdirSync(work);
     const workService = await keychainService(work);

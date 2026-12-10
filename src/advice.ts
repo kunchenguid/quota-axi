@@ -8,6 +8,7 @@ import { grokCliRefreshNeeded } from "./providers/grok.js";
 import {
   CLAUDE_KEYCHAIN_SERVICE,
   CLAUDE_PROFILES_ENV,
+  CLAUDE_TOKEN_KEYCHAIN_SOURCE,
 } from "./lib/claude-profile.js";
 import type {
   ProviderQuota,
@@ -246,7 +247,17 @@ function claudeSiblingRefreshRemedy(provider: ProviderQuota): string {
 function keychainAccessRemedy(provider: ProviderQuota): string {
   const locator = claudeSiblingLocator(provider);
   if (!locator) return KEYCHAIN_ACCESS_REMEDY_COMMAND;
-  return `${claudeProfileSelector(locator, [CLAUDE_PROFILES_ENV])} quota-axi --provider claude --allow-keychain-prompt`;
+  const unset = [CLAUDE_PROFILES_ENV];
+  if (
+    provider.attempts?.some(
+      (attempt) =>
+        attempt.source === CLAUDE_TOKEN_KEYCHAIN_SOURCE &&
+        isPromptBlockedKeychainAttempt(attempt),
+    )
+  ) {
+    unset.push("CLAUDE_CODE_OAUTH_TOKEN");
+  }
+  return `${claudeProfileSelector(locator, unset)} quota-axi --provider claude --allow-keychain-prompt`;
 }
 
 /**
@@ -275,7 +286,18 @@ function needsClaudeInferenceAdvice(provider: ProviderQuota): boolean {
 function envScopeDenialEndedDiscovery(attempts: SourceAttempt[]): boolean {
   return attempts.some(
     (attempt) =>
-      attempt.source === "env" &&
+      (attempt.source === "env" ||
+        attempt.source === CLAUDE_TOKEN_KEYCHAIN_SOURCE) &&
+      attempt.status === "failed" &&
+      attempt.error === CLAUDE_ENV_SCOPE_DENIAL_ERROR,
+  );
+}
+
+/** The same denial, reached with the Keychain token mapped to the lane. */
+function mappedTokenScopeDenied(provider: ProviderQuota): boolean {
+  return (provider.attempts ?? []).some(
+    (attempt) =>
+      attempt.source === CLAUDE_TOKEN_KEYCHAIN_SOURCE &&
       attempt.status === "failed" &&
       attempt.error === CLAUDE_ENV_SCOPE_DENIAL_ERROR,
   );
@@ -389,7 +411,8 @@ function providerHelpLines(provider: ProviderQuota): string[] {
     return [claudeTokenRefreshHelpLine(provider)];
   if (hasClaudeSiblingRefreshAdvice(provider))
     return [claudeSiblingRefreshHelpLine(provider)];
-  if (hasClaudeInferenceAdvice(provider)) return [claudeInferenceHelpLine()];
+  if (hasClaudeInferenceAdvice(provider))
+    return [claudeInferenceHelpLine(provider)];
   if (hasKimiTokenRefreshAdvice(provider))
     return [kimiTokenRefreshHelpLine(provider.state.remedyCommand)];
   return [];
@@ -448,8 +471,15 @@ function keychainAccessHelpLine(provider: ProviderQuota): string {
   return `Tell your user: run \`${keychainAccessRemedy(provider)}\` once and approve Keychain access ("Always Allow") so quota-axi can read ${subject}.`;
 }
 
-function claudeInferenceHelpLine(): string {
-  return `Tell your user: the CLAUDE_CODE_OAUTH_TOKEN session is usable but its token cannot read the quota endpoint. Running \`${CLAUDE_INFERENCE_REMEDY_COMMAND}\` once reads its five-hour and seven-day quota by spending one bounded native Claude Code startup plus a small inference request; quota-axi never does this by default.`;
+function claudeInferenceHelpLine(provider: ProviderQuota): string {
+  const subject = mappedTokenScopeDenied(provider)
+    ? `the Keychain token mapped to the Claude account ${provider.accountKey ?? "default"}`
+    : "the CLAUDE_CODE_OAUTH_TOKEN session";
+  const verdict =
+    mappedTokenScopeDenied(provider) && provider.state.authStatus !== "usable"
+      ? "was refused the quota endpoint's scope"
+      : "is usable but its token cannot read the quota endpoint";
+  return `Tell your user: ${subject} ${verdict}. Running \`${CLAUDE_INFERENCE_REMEDY_COMMAND}\` once reads its five-hour and seven-day quota by spending one bounded native Claude Code startup plus a small inference request; quota-axi never does this by default.`;
 }
 
 function claudeTokenRefreshHelpLine(provider: ProviderQuota): string {

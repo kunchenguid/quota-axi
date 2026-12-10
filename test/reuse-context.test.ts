@@ -41,9 +41,12 @@ const SELECTION_VALUE = "synthetic-selection-value";
 
 /**
  * The synthetic value for one variable. The Claude profile list accepts only
- * absolute directories, so it gets one named after the same marker.
+ * absolute directories, so it gets one named after the same marker, and the
+ * Claude Keychain token map accepts only a directory mapped to a named item.
  */
 function selectionValue(name: string): string {
+  if (name === "QUOTA_AXI_CLAUDE_KEYCHAIN_TOKENS")
+    return `${join(tmpdir(), SELECTION_VALUE)}=${SELECTION_VALUE}/item`;
   return name === "QUOTA_AXI_CLAUDE_PROFILES" ||
     name === "QUOTA_AXI_CODEX_HOMES"
     ? join(tmpdir(), SELECTION_VALUE)

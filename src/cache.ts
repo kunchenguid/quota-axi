@@ -158,9 +158,9 @@ function codexStampContextId(provider: ProviderQuota): string | undefined {
 /**
  * The Claude profile context a lane reading was taken under. A symbol key,
  * like the Codex stamp, so it survives the quota command's object copies while
- * staying off every serialized surface. Only discovered profile lanes stamp
- * it; a reading without one belongs to the profile this process selects, as it
- * always has.
+ * staying off every serialized surface. Discovered profile lanes and mapped
+ * token readings stamp it; a reading without one belongs to the profile this
+ * process selects.
  */
 const CLAUDE_READING_CONTEXT = Symbol("claudeReadingContext");
 
@@ -179,6 +179,57 @@ function claudeReadingContextId(provider: ProviderQuota): string {
   return (
     (provider as ClaudeStampedQuota)[CLAUDE_READING_CONTEXT] ??
     claudeCredentialContextId()
+  );
+}
+
+/**
+ * Marks a Claude reading taken with a mapped Keychain token. Its context is a
+ * one-way digest of the token that answered, so - unlike a reading taken with
+ * the presence-only environment token - its snapshot can be attributed to the
+ * credential that produced it. That is what lets a native-inference reading
+ * (`source: cli`) from such a token be cached and served stale.
+ */
+const CLAUDE_TOKEN_SCOPED = Symbol("claudeTokenScoped");
+
+type ClaudeTokenScopedQuota = ProviderQuota & {
+  [CLAUDE_TOKEN_SCOPED]?: true;
+};
+
+export function stampClaudeTokenReading(
+  provider: ProviderQuota,
+  contextId: string,
+): void {
+  stampClaudeReadingContext(provider, contextId);
+  (provider as ClaudeTokenScopedQuota)[CLAUDE_TOKEN_SCOPED] = true;
+}
+
+/** Whether a mapped-token read already stamped this reading's own context. */
+export function isClaudeTokenReading(provider: ProviderQuota): boolean {
+  return (provider as ClaudeTokenScopedQuota)[CLAUDE_TOKEN_SCOPED] === true;
+}
+
+/**
+ * Marks a report that rests on a mapped Keychain token without being that
+ * token's own fresh reading: a lane that fell back to the token's snapshot or
+ * to its profile's stored report after the token was tried, and a published
+ * report that coalesced such a lane. Replacing the token in place changes no
+ * traced file, so fresh reuse must not keep the lane from being read again.
+ */
+const CLAUDE_TOKEN_DEPENDENT = Symbol("claudeTokenDependent");
+
+type ClaudeTokenDependentQuota = ProviderQuota & {
+  [CLAUDE_TOKEN_DEPENDENT]?: true;
+};
+
+export function markClaudeTokenDependent(provider: ProviderQuota): void {
+  (provider as ClaudeTokenDependentQuota)[CLAUDE_TOKEN_DEPENDENT] = true;
+}
+
+/** Whether a mapped Keychain token stands behind any part of this report. */
+export function isClaudeTokenDependent(provider: ProviderQuota): boolean {
+  return (
+    isClaudeTokenReading(provider) ||
+    (provider as ClaudeTokenDependentQuota)[CLAUDE_TOKEN_DEPENDENT] === true
   );
 }
 
@@ -737,6 +788,7 @@ function reuseStampsFor(
         (provider) =>
           (provider as TracedQuota)[READING_INPUTS] === inputs &&
           !isCacheExcluded(provider) &&
+          !isClaudeTokenDependent(provider) &&
           toCacheProvider(provider),
       )
     )
@@ -769,7 +821,8 @@ function reuseStampsFor(
 function isCacheExcluded(provider: ProviderQuota): boolean {
   return (
     (provider.provider === "claude" || provider.provider === "copilot") &&
-    provider.source === "cli"
+    provider.source === "cli" &&
+    !isClaudeTokenReading(provider)
   );
 }
 

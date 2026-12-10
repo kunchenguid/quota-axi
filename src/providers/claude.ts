@@ -1,16 +1,21 @@
+import { createHash } from "node:crypto";
 import { chmodSync, existsSync, renameSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import {
   carrySubscriptionStamp,
+  isClaudeTokenReading,
+  markClaudeTokenDependent,
   readCachedClaudeProvider,
   retireCachedContext,
   stampClaudeReadingContext,
+  stampClaudeTokenReading,
   stampSubscriptionScope,
 } from "../cache.js";
 import {
   claudeCredentialContextId,
   claudeKeychainAccessMarkerPath,
+  claudeKeychainTokenContextId,
   claudeStoredProfileContextId,
   ensurePrivateParent,
   readJsonFileResult,
@@ -21,10 +26,25 @@ import {
   CLAUDE_KEYCHAIN_SERVICE,
   CLAUDE_OAUTH_TOKEN_ENV,
   claudeEnvOauthToken,
+  claudeKeychainTokenSources,
   isOpaqueSuffixedKeychainService,
   claudeListedProfiles,
   claudeProfileLocations,
+  type ClaudeKeychainTokenSource,
 } from "../lib/claude-profile.js";
+import {
+  activeClaudeBackoff,
+  claudeBackoffKey,
+  claudeUsageScopeDenied,
+  recordClaudeBackoff,
+  recordClaudeUsageScopeDenied,
+  type ClaudeBackoff,
+  type ClaudeBackoffKind,
+} from "./claude-backoff.js";
+import {
+  CLAUDE_TOKEN_KEYCHAIN_SOURCE,
+  readClaudeKeychainToken,
+} from "./claude-keychain-token.js";
 import {
   claudeAccountKey,
   discoverClaudeProfiles,
@@ -69,7 +89,10 @@ import {
   type RefreshDelegate,
 } from "./delegated-refresh.js";
 import { withUsageFetchFailure } from "./usage-fetch-failure.js";
-import { fetchClaudeNativeQuota } from "./claude-native-quota.js";
+import {
+  fetchClaudeNativeQuota,
+  type ClaudeNativeQuotaResult,
+} from "./claude-native-quota.js";
 import { traceInput } from "../lib/input-trace.js";
 
 const API_URL = "https://api.anthropic.com/api/oauth/usage";
@@ -90,7 +113,11 @@ const FIVE_HOURS_SECONDS = 18_000;
 const SEVEN_DAYS_SECONDS = 604_800;
 
 type ClaudeCredentials = {
-  source: "env" | "oauth-file" | "keychain";
+  source:
+    | "env"
+    | "oauth-file"
+    | "keychain"
+    | typeof CLAUDE_TOKEN_KEYCHAIN_SOURCE;
   accessToken: string;
   plan?: string;
   expiresAt?: number;
@@ -177,6 +204,7 @@ type ClaudeFailureOptions = {
   authStatus?: ProviderAuthStatus;
   envProfileScopeDenied?: boolean;
   windows?: QuotaWindow[];
+  backoffKind?: ClaudeBackoffKind;
 };
 
 // A scoped-limit entry as returned in the `limits` array of the OAuth usage
@@ -207,10 +235,34 @@ export const claudeAdapter: ProviderAdapter = {
 type ClaudeLane = {
   envEligible: boolean;
   keychain?: KeychainMetadataCache;
+  /**
+   * The Keychain item `QUOTA_AXI_CLAUDE_KEYCHAIN_TOKENS` maps to this lane's
+   * config directory: its fallback credential once its own stores yield no
+   * reading.
+   */
+  tokenSource?: ClaudeKeychainTokenSource;
+  /**
+   * Set on opted-in profile lanes only. A lane with one does not ask the
+   * usage endpoint again for a credential the vendor refused until that
+   * refusal lapses; the single selected lane has none and asks every time.
+   */
+  backoffContextId?: string;
 };
 
-/** The process-selected profile, read exactly as it is without discovery. */
-const SELECTED_LANE: ClaudeLane = { envEligible: true };
+/**
+ * The process-selected profile, read exactly as it is without discovery. It
+ * carries a mapped token only when the user mapped this profile's directory.
+ */
+function selectedLane(): ClaudeLane {
+  const tokenSource = keychainTokenSourceFor(claudeProfileLocations());
+  return { envEligible: true, ...(tokenSource ? { tokenSource } : {}) };
+}
+
+function keychainTokenSourceFor(
+  profile: ClaudeProfile,
+): ClaudeKeychainTokenSource | undefined {
+  return claudeKeychainTokenSources()?.sources.get(profile.configDir);
+}
 
 /**
  * Opt-in lanes: one per claude-swap account under `QUOTA_AXI_CLAUDE_SWAP`,
@@ -280,7 +332,13 @@ async function discoverClaudeAccounts(
   );
   const services = lanes.map(({ profile }) => profile.keychainService);
   return lanes.map(({ profile, selected }): ProviderAccount => {
-    const lane: ClaudeLane = { envEligible: selected, keychain };
+    const tokenSource = keychainTokenSourceFor(profile);
+    const lane: ClaudeLane = {
+      envEligible: selected,
+      keychain,
+      ...(tokenSource ? { tokenSource } : {}),
+      backoffContextId: claudeStoredProfileContextId(profile),
+    };
     const siblingServices = new Set(
       services.filter((service) => service !== profile.keychainService),
     );
@@ -448,8 +506,11 @@ async function fetchClaudeLaneQuota(
     lane,
     contextId,
     () => retireCachedContext("claude", storedContextId),
+    profile,
   );
-  stampClaudeReadingContext(report, contextId);
+  // A reading the mapped token produced already names that token's context
+  if (!isClaudeTokenReading(report))
+    stampClaudeReadingContext(report, contextId);
   return report;
 }
 
@@ -506,9 +567,10 @@ export async function fetchQuota(
   return fetchClaudeProfileQuota(
     options,
     resolveClaudeProfileLocations(),
-    SELECTED_LANE,
+    selectedLane(),
     claudeCredentialContextId(),
     () => retireCachedContext("claude", claudeStoredProfileContextId()),
+    claudeProfileLocations(),
   );
 }
 
@@ -518,6 +580,7 @@ async function fetchClaudeProfileQuota(
   lane: ClaudeLane,
   credentialContextId: string,
   retireCache: () => void,
+  profile: ClaudeProfile,
 ): Promise<ProviderQuota> {
   const attempts: SourceAttempt[] = [];
 
@@ -559,14 +622,413 @@ async function fetchClaudeProfileQuota(
   // which account supplied the token. A stale cache read under it could hand
   // back a different account's snapshot, so an env-selected run never falls
   // back to stale cache.
-  return failureReport(
-    pass.failure,
-    attempts,
-    credentialContextId,
-    lane.envEligible && claudeEnvOauthToken() !== undefined,
-    pass.definitiveFailureIsEnvOnly,
-    retireCache,
+  const storedFailureReport = (failure: ClaudeFailure): ProviderQuota =>
+    failureReport(
+      failure,
+      attempts,
+      credentialContextId,
+      lane.envEligible && claudeEnvOauthToken() !== undefined,
+      pass.kind === "failure" && pass.definitiveFailureIsEnvOnly,
+      retireCache,
+    );
+
+  // The profile's own stores produced no reading, so the Keychain token the
+  // user mapped to this profile is consulted. An environment token names the
+  // live session of the selected lane and is never second-guessed by a map.
+  const tokenSource =
+    lane.envEligible && readEnvCredentialState() !== undefined
+      ? undefined
+      : lane.tokenSource;
+  if (tokenSource) {
+    const tokenPass = await attemptKeychainTokenQuota(
+      options,
+      attempts,
+      tokenSource,
+      profile,
+      lane,
+    );
+    if (tokenPass.kind === "success") return tokenPass.report;
+    if (tokenPass.kind === "failure") {
+      const report = keychainTokenFailureReport(
+        tokenPass,
+        storedFailureReport(pass.failure),
+        pass.failure.definitiveAuth,
+        attempts,
+      );
+      // Whatever this lane serves instead, the mapped token was its last
+      // word, and a replaced token is invisible to fresh reuse
+      markClaudeTokenDependent(report);
+      return report;
+    }
+    // A mapped token that could not be read never saw the account, so a
+    // stored login's rejection is not evidence the profile is signed out.
+    if (
+      tokenPass.blocked &&
+      (pass.failure.definitiveAuth ||
+        pass.failure.authStatus === "expired_refreshable")
+    )
+      return storedFailureReport(
+        new ClaudeFailure(tokenPass.blocked, { staleEligible: true }),
+      );
+  }
+
+  return storedFailureReport(pass.failure);
+}
+
+type ClaudeTokenPass =
+  | { kind: "success"; report: ProviderQuota }
+  | {
+      kind: "failure";
+      failure: ClaudeFailure;
+      contextId: string;
+      /**
+       * The inference itself was rate limited, now or inside the Retry-After
+       * being replayed. That is the vendor's newest word on this quota, so no
+       * reading cached before it may be served in its place.
+       */
+      supersedesCache?: true;
+    }
+  | {
+      kind: "unread";
+      /** The Keychain error that withheld a present or unverifiable item. */
+      blocked?: string;
+    };
+
+const KEYCHAIN_BLOCKED_ERRORS = [
+  "keychain_access_denied",
+  "keychain_prompt_required",
+  "keychain_prompt_timeout",
+  "keychain_presence_check_failed",
+  KEYCHAIN_UNREACHABLE_ERROR,
+];
+
+/**
+ * Read one lane with the Keychain token the user mapped to its profile.
+ *
+ * The token is tested on the read-only usage endpoint like any stored bearer.
+ * A long-lived inference-only token is answered there with the exact
+ * `user:profile` scope denial; that verdict is remembered against a digest of
+ * the token so the endpoint is not asked again on every read. Once that
+ * endpoint has refused the request without rejecting the token, the lane
+ * needs the same explicit `--allow-claude-inference` opt-in as an
+ * environment token before one bounded native inference reads its headers.
+ * The child gets this lane's token and profile; the parent environment and
+ * every sibling lane are untouched.
+ */
+async function attemptKeychainTokenQuota(
+  options: ProviderOptions,
+  attempts: SourceAttempt[],
+  item: ClaudeKeychainTokenSource,
+  profile: ClaudeProfile,
+  lane: ClaudeLane,
+): Promise<ClaudeTokenPass> {
+  const state = await readClaudeKeychainToken(
+    item,
+    options.allowKeychainPrompt,
   );
+  if (state.status !== "available") {
+    const error = state.source.error ?? `credentials_${state.status}`;
+    attempts.push({
+      source: CLAUDE_TOKEN_KEYCHAIN_SOURCE,
+      status: "skipped",
+      error,
+      ...(state.source.credentialPresent ? { credentialPresent: true } : {}),
+      ...(state.degraded ? { degraded: true } : {}),
+    });
+    return {
+      kind: "unread",
+      ...(KEYCHAIN_BLOCKED_ERRORS.includes(error) ? { blocked: error } : {}),
+    };
+  }
+
+  const credential: ClaudeCredentials = {
+    source: CLAUDE_TOKEN_KEYCHAIN_SOURCE,
+    accessToken: state.token,
+  };
+  const contextId = claudeKeychainTokenContextId(
+    profile,
+    item.service,
+    item.account,
+    state.token,
+  );
+  const usageKey = usageBackoffKey(contextId, credential);
+  attempts.push({ source: CLAUDE_TOKEN_KEYCHAIN_SOURCE, status: "failed" });
+  const tokenAttempt = attempts.length - 1;
+  let failure: ClaudeFailure;
+  if (claudeUsageScopeDenied(usageKey)) {
+    failure = usageScopeDenialFailure(false);
+  } else {
+    try {
+      const quota = await fetchOauthUsageWithBackoff(credential, usageKey);
+      attempts[tokenAttempt] = {
+        source: CLAUDE_TOKEN_KEYCHAIN_SOURCE,
+        status: "success",
+      };
+      attempts.push(oauthProfileAttempt(quota.identityError));
+      const report = successProvider({
+        provider: "claude",
+        label: "Claude",
+        source: "oauth",
+        plan: quota.plan,
+        account: quota.account,
+        windows: quota.windows,
+        refreshedAt: quota.refreshedAt,
+        sourcesTried: sourceNames(attempts),
+        attempts,
+      });
+      stampSubscriptionScope(report, quota.organizationId ?? null);
+      stampClaudeTokenReading(report, contextId);
+      return { kind: "success", report };
+    } catch (error) {
+      failure = claudeFailureFor(error);
+      if (failure.envProfileScopeDenied) {
+        recordClaudeUsageScopeDenied(usageKey);
+        failure = usageScopeDenialFailure(true);
+      }
+    }
+  }
+  // The headers of one inference carry the same windows the usage endpoint
+  // would have reported, so the explicit opt-in reads them whenever that
+  // endpoint refused the request without rejecting the token: the scope
+  // denial, a rate limit, or a 403 that is no credential verdict. Rate limiting
+  // is answered ahead of scope, so a refused inference-only token may never
+  // get to show its scope denial at all.
+  const usageRefused =
+    failure.envProfileScopeDenied || failure.backoffKind !== undefined;
+  attempts[tokenAttempt] = {
+    source: CLAUDE_TOKEN_KEYCHAIN_SOURCE,
+    status: "failed",
+    error: failure.code,
+    // The token an inference then answers with was not superseded by it
+    ...(usageRefused ? { degraded: false } : {}),
+  };
+  const nativeKey = claudeBackoffKey(contextId, "native");
+  const backoff = usageRefused ? activeClaudeBackoff(nativeKey) : undefined;
+  if (
+    !usageRefused ||
+    (!options.allowClaudeInference && backoff?.kind !== "native_rate_limited")
+  )
+    return {
+      kind: "failure",
+      failure:
+        failure.definitiveAuth || failure.envProfileScopeDenied
+          ? failure
+          : failure.withUsageFetchFailure(),
+      contextId,
+    };
+
+  attempts.push({ source: "claude-native-inference", status: "failed" });
+  const native = backoff
+    ? replayedNativeFailure(backoff)
+    : await fetchClaudeNativeQuota({
+        env: nativeTokenEnvironment(profile, state.token, lane),
+      });
+  if (native.kind === "success") {
+    attempts[attempts.length - 1] = {
+      source: "claude-native-inference",
+      status: "success",
+    };
+    const report = successProvider({
+      provider: "claude",
+      label: "Claude",
+      source: "cli",
+      windows: native.windows,
+      refreshedAt: native.refreshedAt,
+      sourcesTried: sourceNames(attempts),
+      attempts,
+    });
+    report.state.authStatus = "usable";
+    stampClaudeTokenReading(report, contextId);
+    return { kind: "success", report };
+  }
+  if (!backoff) {
+    if (native.status === "rate_limited")
+      recordClaudeBackoff(nativeKey, "native_rate_limited", native.retryAfter);
+    else if (native.error === NATIVE_QUOTA_UNAVAILABLE)
+      recordClaudeBackoff(nativeKey, "native_unavailable", undefined);
+  }
+  attempts[attempts.length - 1] = {
+    source: "claude-native-inference",
+    status: "failed",
+    error: native.error,
+    degraded: false,
+  };
+  return {
+    kind: "failure",
+    failure: new ClaudeFailure(native.error, {
+      status: native.status,
+      retryAfter: native.retryAfter,
+      ...(!backoff && native.status === "rate_limited"
+        ? { authUsable: true }
+        : {}),
+      staleEligible: true,
+      windows: native.windows,
+    }),
+    contextId,
+    ...(native.status === "rate_limited" ? { supersedesCache: true } : {}),
+  };
+}
+
+const NATIVE_QUOTA_UNAVAILABLE = "claude_native_quota_unavailable";
+
+function usageScopeDenialFailure(authUsable: boolean): ClaudeFailure {
+  return new ClaudeFailure("claude_env_usage_scope_unavailable", {
+    status: "unavailable",
+    authUsable,
+    envProfileScopeDenied: true,
+    staleEligible: true,
+  });
+}
+
+/** What the last native read established, repeated without launching it. */
+function replayedNativeFailure(
+  backoff: ClaudeBackoff,
+): Extract<ClaudeNativeQuotaResult, { kind: "failure" }> {
+  if (backoff.kind === "native_rate_limited")
+    return {
+      kind: "failure",
+      error: "claude_native_rate_limited",
+      status: "rate_limited",
+      ...(backoff.vendorRetryAfter
+        ? { retryAfter: new Date(backoff.until).toISOString() }
+        : {}),
+    };
+  return {
+    kind: "failure",
+    error: NATIVE_QUOTA_UNAVAILABLE,
+    status: "unavailable",
+  };
+}
+
+/**
+ * The native child's view of one lane: its mapped token, and the profile a
+ * session of that lane would run under. The selected lane already has its
+ * profile in the inherited environment; a sibling gets its own directory (the
+ * default profile is the one with none), and a secure-storage selector that
+ * would name another profile's Keychain item is removed.
+ */
+function nativeTokenEnvironment(
+  profile: ClaudeProfile,
+  token: string,
+  lane: ClaudeLane,
+): Record<string, string | undefined> {
+  if (lane.envEligible) return { [CLAUDE_OAUTH_TOKEN_ENV]: token };
+  return {
+    [CLAUDE_OAUTH_TOKEN_ENV]: token,
+    CLAUDE_CONFIG_DIR: profile.acceptsOpaqueDefaultItem
+      ? undefined
+      : profile.configDir,
+    CLAUDE_SECURESTORAGE_CONFIG_DIR: undefined,
+  };
+}
+
+/**
+ * The lane's report when its mapped token was read and still gave no fresh
+ * reading. A definitive rejection of that token retires only the snapshots it
+ * produced, and signs the lane out only when the profile's own login was
+ * definitively rejected too: a stored login that merely could not be read
+ * this time keeps its own report. A rate-limited inference is reported as
+ * itself. Otherwise the most recent reading that can still be true is served:
+ * the token's own snapshot, or the stale reading the profile's stored login
+ * already fell back to.
+ */
+function keychainTokenFailureReport(
+  tokenPass: Extract<ClaudeTokenPass, { kind: "failure" }>,
+  stored: ProviderQuota,
+  storedDefinitive: boolean,
+  attempts: SourceAttempt[],
+): ProviderQuota {
+  const { failure, contextId } = tokenPass;
+  if (failure.definitiveAuth) {
+    try {
+      retireCachedContext("claude", contextId);
+    } catch {
+      // Current authentication remains definitive when cache I/O is blocked.
+    }
+    return storedDefinitive ? failedClaudeReport(failure, attempts) : stored;
+  }
+  // A rate-limited inference reports the windows its own response carried,
+  // or the refusal alone. A replay inside its Retry-After has no windows to
+  // repeat, and an older snapshot would put back a number the vendor has
+  // already replaced.
+  if (failure.windows?.length || tokenPass.supersedesCache)
+    return failedClaudeReport(failure, attempts);
+  let tokenStale: ProviderQuota | undefined;
+  if (failure.staleEligible) {
+    try {
+      const cached = readCachedClaudeProvider(contextId);
+      tokenStale = cached
+        ? staleClaudeReport(cached, failure, attempts, Date.now(), true)
+        : undefined;
+    } catch {
+      // Cache I/O cannot replace the current bounded provider failure.
+    }
+  }
+  const storedStale = stored.state.status === "stale" ? stored : undefined;
+  const [latest] = [tokenStale, storedStale]
+    .filter((report): report is ProviderQuota => report !== undefined)
+    .sort(
+      (a, b) =>
+        Date.parse(b.state.refreshedAt ?? "") -
+        Date.parse(a.state.refreshedAt ?? ""),
+    );
+  return latest ?? failedClaudeReport(failure, attempts);
+}
+
+/**
+ * Ask the usage endpoint for one credential, unless the vendor's last refusal
+ * of that credential is still in force. Inside that interval nothing is sent
+ * and the same failure is reported, with the vendor's own `Retry-After` when
+ * it gave one. `backoffKey` is absent for the single selected lane, which
+ * asks every time.
+ */
+async function fetchOauthUsageWithBackoff(
+  credential: ClaudeCredentials,
+  backoffKey: string | undefined,
+): ReturnType<typeof fetchOauthUsage> {
+  if (!backoffKey) return fetchOauthUsage(credential);
+  const backoff = activeClaudeBackoff(backoffKey);
+  if (backoff) throw replayedUsageFailure(backoff);
+  try {
+    return await fetchOauthUsage(credential);
+  } catch (error) {
+    if (error instanceof ClaudeFailure && error.backoffKind)
+      recordClaudeBackoff(backoffKey, error.backoffKind, error.retryAfter);
+    throw error;
+  }
+}
+
+/**
+ * The ledger key for one bearer on the usage endpoint. A one-way digest of
+ * the bearer already in hand is part of it, so a profile that signs in again
+ * is asked at once instead of waiting out the previous login's refusal.
+ */
+function usageBackoffKey(
+  contextId: string,
+  credential: ClaudeCredentials,
+): string {
+  return claudeBackoffKey(
+    contextId,
+    `usage:${credential.source}:${createHash("sha256")
+      .update(credential.accessToken)
+      .digest("hex")}`,
+  );
+}
+
+function replayedUsageFailure(backoff: ClaudeBackoff): ClaudeFailure {
+  if (backoff.kind === "usage_forbidden")
+    return new ClaudeFailure("Claude quota unavailable (403)", {
+      staleEligible: true,
+      backoffKind: "usage_forbidden",
+    });
+  return new ClaudeFailure("Claude quota endpoint rate limited", {
+    status: "rate_limited",
+    staleEligible: true,
+    backoffKind: "usage_rate_limited",
+    ...(backoff.vendorRetryAfter
+      ? { retryAfter: new Date(backoff.until).toISOString() }
+      : {}),
+  });
 }
 
 function isProfileOnly(options: ProviderOptions): boolean {
@@ -956,7 +1418,12 @@ async function attemptClaudeQuota(
       const credential = state.credentials;
       attempts.push({ source: credential.source, status: "failed" });
       try {
-        const quota = await fetchOauthUsage(credential);
+        const quota = await fetchOauthUsageWithBackoff(
+          credential,
+          lane.backoffContextId
+            ? usageBackoffKey(lane.backoffContextId, credential)
+            : undefined,
+        );
         attempts[attempts.length - 1] = {
           source: credential.source,
           status: "success",
@@ -1117,13 +1584,7 @@ async function attemptClaudeQuota(
     (state): state is SkippedCredentialState =>
       state.status === "skipped" &&
       state.source.source === "keychain" &&
-      [
-        "keychain_access_denied",
-        "keychain_prompt_required",
-        "keychain_prompt_timeout",
-        "keychain_presence_check_failed",
-        KEYCHAIN_UNREACHABLE_ERROR,
-      ].includes(state.source.error ?? ""),
+      KEYCHAIN_BLOCKED_ERRORS.includes(state.source.error ?? ""),
   );
   // Stored-only candidates keep the established rule that an unresolved
   // (transient) sibling source must never be hidden behind an earlier
@@ -1195,6 +1656,13 @@ function failureReport(
     }
   }
 
+  return failedClaudeReport(failure, attempts);
+}
+
+function failedClaudeReport(
+  failure: ClaudeFailure,
+  attempts: SourceAttempt[],
+): ProviderQuota {
   const observedWindows =
     failure.windows && failure.windows.length > 0 ? failure.windows : undefined;
   const report = failedProvider({
@@ -1218,10 +1686,12 @@ function staleClaudeReport(
   failure: ClaudeFailure,
   attempts: SourceAttempt[],
   now: number,
+  /** A mapped token's own context may hold a native-inference reading. */
+  tokenScoped = false,
 ): ProviderQuota | undefined {
   if (
     cached.provider !== "claude" ||
-    cached.source !== "oauth" ||
+    (cached.source !== "oauth" && !(tokenScoped && cached.source === "cli")) ||
     cached.state.status !== "fresh" ||
     !cached.state.refreshedAt
   ) {
@@ -1283,7 +1753,7 @@ export async function inspectAuth(
   return inspectClaudeProfileAuth(
     options,
     resolveClaudeProfileLocations(),
-    SELECTED_LANE,
+    selectedLane(),
   );
 }
 
@@ -1306,6 +1776,22 @@ async function inspectClaudeProfileAuth(
     }
     return state.source;
   });
+  // An environment token on the selected lane supersedes the mapped item,
+  // which is then never read; otherwise the item is this lane's fallback.
+  if (
+    lane.tokenSource &&
+    !(lane.envEligible && readEnvCredentialState() !== undefined)
+  ) {
+    const token = await readClaudeKeychainToken(
+      lane.tokenSource,
+      options.allowKeychainPrompt,
+    );
+    sources.push(
+      token.status === "available"
+        ? { source: CLAUDE_TOKEN_KEYCHAIN_SOURCE, status: "available" }
+        : token.source,
+    );
+  }
   return { provider: "claude", sources };
 }
 
@@ -1976,7 +2462,11 @@ async function fetchOauthUsage(credentials: ClaudeCredentials): Promise<{
       },
       signal: controller.signal,
     });
-    await rejectUnusableUsageResponse(response, credentials.source === "env");
+    await rejectUnusableUsageResponse(
+      response,
+      credentials.source === "env" ||
+        credentials.source === CLAUDE_TOKEN_KEYCHAIN_SOURCE,
+    );
     const quota = normalizeClaudeApiUsage(
       await response.json(),
       credentials.plan,
@@ -2061,6 +2551,7 @@ async function rejectUnusableUsageResponse(
       status: "rate_limited",
       staleEligible: true,
       retryAfter: retryAfterToIso(response.headers.get("retry-after")),
+      backoffKind: "usage_rate_limited",
     });
   }
   if (
@@ -2077,6 +2568,9 @@ async function rejectUnusableUsageResponse(
   if (!response.ok) {
     throw new ClaudeFailure(`Claude quota unavailable (${response.status})`, {
       staleEligible: true,
+      ...(response.status === 403
+        ? { backoffKind: "usage_forbidden" as const }
+        : {}),
     });
   }
 }
@@ -2272,6 +2766,8 @@ class ClaudeFailure extends Error {
   readonly authStatus: ProviderAuthStatus | undefined;
   readonly envProfileScopeDenied: boolean;
   readonly windows: QuotaWindow[] | undefined;
+  /** Which refusal a lane with a back-off ledger remembers for this failure. */
+  readonly backoffKind: ClaudeBackoffKind | undefined;
   usageFetchFailure = false;
 
   constructor(
@@ -2288,6 +2784,7 @@ class ClaudeFailure extends Error {
     this.authStatus = options.authStatus;
     this.envProfileScopeDenied = options.envProfileScopeDenied ?? false;
     this.windows = options.windows;
+    this.backoffKind = options.backoffKind;
   }
 
   withUsageFetchFailure(): this {

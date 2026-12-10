@@ -12,10 +12,7 @@ This reference details the credential sources, endpoint contracts, quota window 
 
 ## 1. Anthropic Claude (`claude`)
 
-- **Credential Sources** (evaluated in order):
-  1. `env` (`CLAUDE_CODE_OAUTH_TOKEN`): Takes top precedence because Claude Code resolves environment tokens before opening local stores. It has no `expiresAt` or refresh token; never invent either and never route it through delegated refresh. `claudeEnvOauthToken` in `src/lib/claude-profile.ts` is the single reader. `claudeCredentialContextId` includes an env marker to prevent serving stored-credential cache snapshots for environment sessions.
-  2. `oauth-file`: Reads the local profile credentials file.
-  3. `keychain`: macOS Keychain item matching Claude Code's validated user account selector. Ambiguous service-only queries are forbidden. Value reads require an existing non-secret access marker (`0600`) or `--allow-keychain-prompt`. Keychain failures (including exit 44) must never retire the cache.
+- **Credential Sources**: See [README Provider credential sources](../../README.md#provider-credential-sources) for the source inventory and [Claude Keychain tokens](../../README.md#claude-keychain-tokens) for the mapped-token fallback, consent, and precedence rules.
 - **Quota Windows**:
   - Windows can include `five_hour`, `seven_day`, `seven_day_opus`, and `extra_usage`.
   - When the OAuth usage payload includes a `limits` array, that array is authoritative over top-level fields. It exposes active limits, including model-scoped limits (e.g. Fable) via `scope.model.display_name`, assigned window ID `model:<slug>`.

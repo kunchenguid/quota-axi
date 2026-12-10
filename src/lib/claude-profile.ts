@@ -88,6 +88,83 @@ export function claudeListedProfiles(
   return dirs.length || invalid.length ? { dirs, invalid } : undefined;
 }
 
+/**
+ * The opt-in map from a Claude config directory to the macOS Keychain
+ * generic-password item that holds that profile's long-lived access token
+ * (for example one minted by `claude setup-token` and stored by the user).
+ */
+export const CLAUDE_KEYCHAIN_TOKENS_ENV = "QUOTA_AXI_CLAUDE_KEYCHAIN_TOKENS";
+
+/**
+ * The source name of a mapped Keychain token. It ends in `-keychain` so the
+ * shared Keychain-grant advice recognizes a withheld read of it.
+ */
+export const CLAUDE_TOKEN_KEYCHAIN_SOURCE = "token-keychain";
+
+/** One explicitly mapped Keychain item. Names only; never a credential. */
+export type ClaudeKeychainTokenSource = {
+  service: string;
+  account: string;
+};
+
+/**
+ * A Keychain service or account name as the map may spell it: printable, with
+ * none of the characters the entry grammar itself uses (`=`, `/`, and either
+ * platform's path delimiter), so an entry always splits one way.
+ */
+function isKeychainTokenName(value: string): boolean {
+  if (value.length === 0 || value.length > 255) return false;
+  for (const char of value) {
+    const code = char.codePointAt(0) as number;
+    if (code < 0x20 || code === 0x7f || "=/:;".includes(char)) return false;
+  }
+  return true;
+}
+
+/**
+ * The profiles `QUOTA_AXI_CLAUDE_KEYCHAIN_TOKENS` maps, keyed by config
+ * directory exactly as `CLAUDE_CONFIG_DIR` would name it, or `undefined` when
+ * the variable is unset, blank, or lists no entry.
+ *
+ * Each entry is `<config dir>=<service>/<account>`, separated by the platform
+ * path delimiter. quota-axi reads only the items named here: no Keychain
+ * service is ever discovered by name or pattern. `invalid` counts the
+ * entries that do not parse, by one-based position, so the command can fail
+ * loudly without echoing a value a user may have pasted a secret into.
+ */
+export function claudeKeychainTokenSources(
+  env: NodeJS.ProcessEnv = process.env,
+):
+  | { sources: Map<string, ClaudeKeychainTokenSource>; invalid: number[] }
+  | undefined {
+  const value = env[CLAUDE_KEYCHAIN_TOKENS_ENV];
+  if (value === undefined || value.trim() === "") return undefined;
+  const sources = new Map<string, ClaudeKeychainTokenSource>();
+  const invalid: number[] = [];
+  let position = 0;
+  for (const entry of value.split(delimiter)) {
+    if (entry === "") continue;
+    position += 1;
+    const split = entry.lastIndexOf("=");
+    const dir = split > 0 ? entry.slice(0, split).normalize("NFC") : "";
+    const [service, account, ...rest] =
+      split > 0 ? entry.slice(split + 1).split("/") : [];
+    if (
+      !isAbsolute(dir) ||
+      rest.length > 0 ||
+      !isKeychainTokenName(service ?? "") ||
+      !isKeychainTokenName(account ?? "") ||
+      // Two items for one profile would make the reading depend on order
+      sources.has(dir)
+    ) {
+      invalid.push(position);
+      continue;
+    }
+    sources.set(dir, { service, account });
+  }
+  return sources.size || invalid.length ? { sources, invalid } : undefined;
+}
+
 /** The `Claude Code-credentials-<8 lowercase hex>` shape the vendor writes. */
 export function isOpaqueSuffixedKeychainService(service: string): boolean {
   return (

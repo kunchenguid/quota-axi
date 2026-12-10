@@ -7,6 +7,8 @@ import type {
   SourceAttempt,
 } from "../types.js";
 import {
+  isClaudeTokenDependent,
+  markClaudeTokenDependent,
   markSupersededReadings,
   subscriptionIdentity,
   supersededReadings,
@@ -193,6 +195,8 @@ export function coalesceVerifiedSubscriptions(
     const readings = [result[existingIndex], report];
     const merged = mergeSubscriptionReadings(readings[0], report);
     markSupersededReadings(merged, freshSuperseded(merged, readings));
+    // The winner's own marks came across with it; a losing lane's did not
+    if (readings.some(isClaudeTokenDependent)) markClaudeTokenDependent(merged);
     result[existingIndex] = merged;
   }
   return result;

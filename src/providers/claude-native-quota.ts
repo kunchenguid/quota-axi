@@ -70,6 +70,13 @@ export type ClaudeNativeQuotaDependencies = {
     options: { cwd: string; env: NodeJS.ProcessEnv },
   ) => Promise<NativeProcessResult>;
   now?: () => number;
+  /**
+   * Environment changes for the child only, applied over the inherited
+   * environment: a string sets a variable and `undefined` removes it. A lane
+   * read with its own mapped token names that token and profile here, so the
+   * parent environment is never changed.
+   */
+  env?: Record<string, string | undefined>;
 };
 
 /**
@@ -105,7 +112,7 @@ export async function fetchClaudeNativeQuota(
       result = await run(command, CLAUDE_ARGS, {
         cwd: scratch,
         env: {
-          ...process.env,
+          ...childEnvironment(dependencies.env),
           ANTHROPIC_LOG: "debug",
           CLAUDE_CODE_MAX_RETRIES: "0",
           CLAUDE_CODE_RETRY_WATCHDOG: "0",
@@ -142,6 +149,17 @@ export async function fetchClaudeNativeQuota(
       rmSync(scratch, { recursive: true, force: true });
     }
   }
+}
+
+function childEnvironment(
+  changes: Record<string, string | undefined> = {},
+): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === undefined) delete env[name];
+    else env[name] = value;
+  }
+  return env;
 }
 
 /**
