@@ -626,20 +626,38 @@ describe("Magpie subscription quota", () => {
     ]);
     expect(requests).toHaveBeenCalledTimes(2);
   });
-  it("replaces a single native Codex reading mapped by its codex-home key", async () => {
+  it("replaces a single native Codex account mapped by its codex-home key in quota and auth", async () => {
     gateway();
     config.accounts = [{ ...bindings[3], nativeAccountKeys: ["codex-home"] }];
     saveConfig();
-    vi.mocked(PROVIDERS.codex.fetchQuota).mockResolvedValue({
-      provider: "codex",
-      source: "oauth",
-      accountKeys: ["codex-home"],
-      windows: [],
-      state: { status: "fresh", stale: false },
-    });
+    vi.mocked(PROVIDERS.codex.discoverAccounts!).mockResolvedValue([
+      {
+        accountKey: "codex-home",
+        fetchQuota: async () => ({
+          provider: "codex",
+          source: "oauth",
+          windows: [],
+          state: { status: "fresh", stale: false },
+        }),
+        inspectAuth: async () => ({
+          provider: "codex",
+          sources: [{ source: "oauth", status: "available" }],
+        }),
+      },
+    ]);
     const report = await read("codex");
     expect(report.providers.map((row) => row.accountKeys)).toEqual([
       ["magpie-3"],
+    ]);
+    const auth = JSON.parse(
+      await authCommand(["--provider", "codex", "--json"], undefined),
+    );
+    expect(auth.auth).toEqual([
+      {
+        provider: "codex",
+        accountKey: "magpie-3",
+        sources: [{ source: "magpie", status: "available" }],
+      },
     ]);
   });
   it.each([

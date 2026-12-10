@@ -110,12 +110,22 @@ export function coveredAccountKeys(
   return keys;
 }
 
+/**
+ * `omit` sees the credential keys a quota row for the same lane would cover,
+ * so a caller drops the same native accounts from auth as from quota.
+ */
 export async function inspectAccountAuth(
   adapter: ProviderAdapter,
   options: ProviderOptions,
+  omit: (
+    report: AuthProviderReport & { accountKeys?: string[] },
+  ) => boolean = () => false,
 ): Promise<AuthProviderReport[]> {
   const accounts = await accountsFor(adapter, options, "auth");
-  if (!accounts) return [await adapter.inspectAuth(options)];
+  if (!accounts) {
+    const report = await adapter.inspectAuth(options);
+    return omit(report) ? [] : [report];
+  }
   const reports: AuthProviderReport[] = [];
   for (const account of accounts) {
     let report: AuthProviderReport;
@@ -129,14 +139,15 @@ export async function inspectAccountAuth(
         ],
       };
     }
-    reports.push(
+    const published =
       accounts.length === 1
         ? report
         : {
             ...report,
             accountKey: account.accountKey,
-          },
-    );
+          };
+    if (!omit({ ...published, accountKeys: [account.accountKey] }))
+      reports.push(published);
   }
   return reports;
 }

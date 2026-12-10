@@ -630,15 +630,15 @@ async function inspectAuth(
     config?.accounts.length ? magpieAuth(config) : [],
     Promise.all(
       providers.map((provider) =>
-        inspectAccountAuth(PROVIDERS[provider], options),
+        inspectAccountAuth(PROVIDERS[provider], options, (lane) =>
+          magpieReplacesNativeAccount(config, lane),
+        ),
       ),
     ),
   ]);
   const reports = providers.flatMap((provider, index) => [
     ...gateway.filter((report) => report.provider === provider),
-    ...native[index].filter(
-      (report) => !magpieReplacesNativeAccount(config, report),
-    ),
+    ...native[index],
   ]);
   return reports.some((report) => report.accountKey)
     ? reports.map((report) => ({
