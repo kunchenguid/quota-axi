@@ -251,33 +251,27 @@ describe("Magpie subscription quota", () => {
     ]);
   });
 
-  it.each([["--json"], ["--tui", "--once"]])(
-    "keeps gateway reads available with an invalid native Codex home and %j",
-    async (...flags) => {
-      vi.stubEnv("QUOTA_AXI_CODEX_HOMES", "relative-codex-home");
+  it.each([
+    ["codex", "QUOTA_AXI_CODEX_HOMES", "relative-codex-home"],
+    ["claude", "QUOTA_AXI_CLAUDE_PROFILES", "relative-claude-profile"],
+  ])(
+    "rejects an invalid native %s selector entry even when the family is managed",
+    async (provider, name, value) => {
+      vi.stubEnv(name, value);
       const http = gateway();
-      const result = await quotaCommand(
-        ["--provider", "codex", "--no-credential-refresh", ...flags],
-        undefined,
-      );
-      expect(result).toContain("75");
-      expect(http).toHaveBeenCalledTimes(2);
+      await expect(read(provider)).rejects.toMatchObject({
+        code: "VALIDATION_ERROR",
+      });
+      await expect(
+        authCommand(["--provider", provider, "--json"], undefined),
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      await expect(
+        quotaCommand(["--provider", provider, "--tui", "--once"], undefined),
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      expect(http).not.toHaveBeenCalled();
+      expect(PROVIDERS[provider as "codex"].fetchQuota).not.toHaveBeenCalled();
     },
   );
-
-  it("still rejects invalid Codex homes when only another family is managed", async () => {
-    config.accounts = bindings.filter(
-      (account) => account.provider === "claude",
-    );
-    saveConfig();
-    vi.stubEnv("QUOTA_AXI_CODEX_HOMES", "relative-codex-home");
-    const http = gateway();
-    await expect(read("codex")).rejects.toMatchObject({
-      code: "VALIDATION_ERROR",
-    });
-    expect(http).not.toHaveBeenCalled();
-    expect(PROVIDERS.codex.fetchQuota).not.toHaveBeenCalled();
-  });
 
   it("joins six subscriptions by exact identity, preserves bounds and leaves gateway results out of the cache", async () => {
     const http = gateway([...quotas].reverse(), [...accounts].reverse());

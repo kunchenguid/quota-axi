@@ -84,16 +84,7 @@ export async function quotaCommand(
   const flags = parseFlags(args);
   validateProfileOnly(flags);
   validateClaudeInference(flags);
-  const managed =
-    flags.profileOnly || snapshotFile()
-      ? []
-      : (magpieConfigFor(flags.providers)?.accounts ?? []);
-  validateCodexHomes(
-    flags.providers.filter(
-      (p) => !managed.some((account) => account.provider === p),
-    ),
-    flags.profileOnly,
-  );
+  validateCodexHomes(flags.providers, flags.profileOnly);
   const options: ProviderOptions = {
     allowKeychainPrompt: flags.profileOnly ? false : flags.allowKeychainPrompt,
     refreshCredentials: flags.profileOnly ? false : !flags.noCredentialRefresh,
@@ -463,15 +454,9 @@ export async function fetchQuota(
   const writesCache = options.credentialMode !== "profile-only" && !snapshot;
   const config = writesCache ? magpieConfigFor(providers) : undefined;
   const bindings = config?.accounts ?? [];
-  const providersWithoutMagpie = providers.filter(
-    (p) => !bindings.some((account) => account.provider === p),
-  );
-  validateCodexHomes(
-    providersWithoutMagpie,
-    options.credentialMode === "profile-only",
-  );
+  validateCodexHomes(providers, options.credentialMode === "profile-only");
   if (!snapshot && !claudeSwapEnabled())
-    validateClaudeProfiles(providersWithoutMagpie, options);
+    validateClaudeProfiles(providers, options);
   // Providers a lock holder already cached, so the report-wide write below
   // does not stamp them a second time
   const cached = new Set<ProviderId>();
@@ -639,11 +624,8 @@ async function inspectAuth(
   options: ProviderOptions,
 ): Promise<AuthProviderReport[]> {
   const config = snapshotFile() ? undefined : magpieConfigFor(providers);
-  const providersWithoutMagpie = providers.filter(
-    (p) => !config?.accounts.some((account) => account.provider === p),
-  );
-  validateClaudeProfiles(providersWithoutMagpie, options);
-  validateCodexHomes(providersWithoutMagpie, false);
+  validateClaudeProfiles(providers, options);
+  validateCodexHomes(providers, options.credentialMode === "profile-only");
   const [gateway, native] = await Promise.all([
     config?.accounts.length ? magpieAuth(config) : [],
     Promise.all(
