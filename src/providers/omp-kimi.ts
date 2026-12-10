@@ -1,8 +1,14 @@
+import { mkdtemp, open, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import * as processUtils from "../lib/process.js";
+import { runRefreshDelegate } from "./delegated-refresh.js";
 
 /**
  * Kimi quota read through omp (`omp usage`). omp owns its sign-in and renews it
- * itself; quota-axi reads neither omp's store nor any token.
+ * itself; quota-axi reads neither omp's store nor any token. Because that
+ * renewal can happen inside the read, omp is never signalled: quota-axi only
+ * stops waiting for it.
  */
 export const OMP_KIMI_CREDENTIAL_SOURCE = "omp:kimi-code";
 
@@ -17,7 +23,7 @@ const OMP_ARGS = [
   OMP_PROVIDER,
   "--no-extensions",
 ];
-const OMP_TIMEOUT_MS = 15_000;
+const OMP_WAIT_BUDGET_MS = 15_000;
 /**
  * omp refetches usage every five minutes, and when that fails it keeps serving
  * the last good report for up to a day. Anything older than this is such a
@@ -53,7 +59,8 @@ export type OmpKimiSource = {
 
 type OmpKimiDependencies = {
   findCommandPath: typeof processUtils.findCommandPath;
-  execFileText: typeof processUtils.execFileText;
+  runDelegate: typeof runRefreshDelegate;
+  waitBudgetMs: number;
   now: () => number;
 };
 
@@ -62,7 +69,8 @@ export function createOmpKimiSource(
 ): OmpKimiSource {
   const dependencies: OmpKimiDependencies = {
     findCommandPath: (...args) => processUtils.findCommandPath(...args),
-    execFileText: (...args) => processUtils.execFileText(...args),
+    runDelegate: (...args) => runRefreshDelegate(...args),
+    waitBudgetMs: OMP_WAIT_BUDGET_MS,
     now: Date.now,
     ...overrides,
   };
@@ -76,26 +84,62 @@ export function createOmpKimiSource(
       if (!commandPath) {
         return { status: "missing", error: "omp_cli_unavailable" };
       }
-      let output: string;
+      let output: string | undefined;
       try {
-        output = await dependencies.execFileText(
-          commandPath,
-          OMP_ARGS,
-          OMP_TIMEOUT_MS,
-          { env: { ...process.env, OMP_SKIP_SETUP: "1" } },
-        );
-      } catch (error) {
-        // The child's own message is dropped: it may name an account.
-        return {
-          status: "failed",
-          error: objectValue(error)?.killed
-            ? "omp_usage_timeout"
-            : "omp_usage_failed",
-        };
+        output = await withOutputFile(async (stdoutFd, readOutput) => {
+          const run = await dependencies.runDelegate({
+            source: OMP_KIMI_CREDENTIAL_SOURCE,
+            command: commandPath,
+            args: OMP_ARGS,
+            waitBudgetMs: dependencies.waitBudgetMs,
+            env: { OMP_SKIP_SETUP: "1" },
+            stdoutFd,
+          });
+          if (run.status === "unconfirmed") return undefined;
+          if (run.status !== "ran" || run.exitCode !== 0) {
+            throw new Error("omp_usage_failed");
+          }
+          return await readOutput();
+        });
+      } catch {
+        return { status: "failed", error: "omp_usage_failed" };
       }
-      return parseOmpUsage(output, dependencies.now());
+      return output === undefined
+        ? { status: "failed", error: "omp_usage_unconfirmed" }
+        : parseOmpUsage(output, dependencies.now());
     },
   };
+}
+
+/**
+ * A private file for omp's stdout, so an omp that outlives the wait never
+ * writes into a pipe nobody drains. Its name is removed before omp starts:
+ * the report is never left on disk, even when quota-axi exits first.
+ */
+async function withOutputFile<T>(
+  use: (stdoutFd: number, readOutput: () => Promise<string>) => Promise<T>,
+): Promise<T> {
+  const directory = await mkdtemp(join(tmpdir(), "quota-axi-omp-"));
+  const removeDirectory = () =>
+    rm(directory, { recursive: true, force: true }).catch(() => {});
+  try {
+    const file = join(directory, "usage.json");
+    const writer = await open(file, "wx", 0o600);
+    try {
+      // A second handle keeps its own offset, so it reads from the start.
+      const reader = await open(file, "r");
+      try {
+        await removeDirectory();
+        return await use(writer.fd, () => reader.readFile("utf8"));
+      } finally {
+        await reader.close();
+      }
+    } finally {
+      await writer.close();
+    }
+  } finally {
+    await removeDirectory();
+  }
 }
 
 function parseOmpUsage(output: string, now: number): OmpKimiReading {

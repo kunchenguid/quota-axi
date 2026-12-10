@@ -1,8 +1,22 @@
-import { describe, expect, it, vi } from "vitest";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   readCachedKimiProvider,
   writeCachedProviders,
 } from "../../src/cache.js";
+import type {
+  DelegatedRefreshRun,
+  RefreshDelegate,
+} from "../../src/providers/delegated-refresh.js";
 import type { KimiCodeCliCredentialSource } from "../../src/providers/kimi-code-cli-credential.js";
 import { createKimiAdapter } from "../../src/providers/kimi.js";
 import { createOmpKimiSource } from "../../src/providers/omp-kimi.js";
@@ -46,12 +60,19 @@ const PI_PAYLOAD = {
 
 function harness(options: {
   output?: () => Promise<string>;
+  run?: DelegatedRefreshRun;
   installed?: boolean;
   piKey?: string;
+  /** A real synthetic executable, run by the real delegate runner. */
+  stub?: { path: string; waitBudgetMs: number };
 }) {
-  const execFileText = vi.fn(
-    async (..._args: unknown[]) =>
-      await (options.output ?? (async () => usage(LIMITS)))(),
+  const runDelegate = vi.fn(
+    async (delegate: RefreshDelegate): Promise<DelegatedRefreshRun> => {
+      if (options.run) return options.run;
+      const output = await (options.output ?? (async () => usage(LIMITS)))();
+      writeSync(delegate.stdoutFd!, output);
+      return { status: "ran", exitCode: 0 };
+    },
   );
   const broker: KimiCredentialBroker = {
     resolve: vi.fn(async () =>
@@ -83,14 +104,18 @@ function harness(options: {
     now: () => NOW,
     ompSource: createOmpKimiSource({
       findCommandPath: async () =>
-        options.installed === false ? undefined : "/synthetic/bin/omp",
-      execFileText,
+        options.installed === false
+          ? undefined
+          : (options.stub?.path ?? "/synthetic/bin/omp"),
+      ...(options.stub
+        ? { waitBudgetMs: options.stub.waitBudgetMs }
+        : { runDelegate }),
       now: () => NOW,
     }),
   });
   return {
     adapter,
-    execFileText,
+    runDelegate,
     broker,
     fetch,
     readCachedProvider,
@@ -100,7 +125,7 @@ function harness(options: {
 
 describe("Kimi quota through omp", () => {
   it("answers first, with the existing Kimi window ids", async () => {
-    const { adapter, execFileText, broker, fetch } = harness({
+    const { adapter, runDelegate, broker, fetch } = harness({
       piKey: "synthetic-key",
     });
 
@@ -136,18 +161,19 @@ describe("Kimi quota through omp", () => {
         resetsAt: new Date(WEEK_RESET).toISOString(),
       },
     ]);
-    const [command, args, timeout, spawn] = execFileText.mock.calls[0];
-    expect(command).toBe("/synthetic/bin/omp");
-    expect(args).toEqual([
-      "usage",
-      "--json",
-      "--redact",
-      "--provider",
-      "kimi-code",
-      "--no-extensions",
-    ]);
-    expect(timeout).toBe(15_000);
-    expect(spawn).toMatchObject({ env: { OMP_SKIP_SETUP: "1" } });
+    expect(runDelegate.mock.calls[0][0]).toMatchObject({
+      command: "/synthetic/bin/omp",
+      args: [
+        "usage",
+        "--json",
+        "--redact",
+        "--provider",
+        "kimi-code",
+        "--no-extensions",
+      ],
+      waitBudgetMs: 15_000,
+      env: { OMP_SKIP_SETUP: "1" },
+    });
     expect(broker.resolve).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -187,14 +213,7 @@ describe("Kimi quota through omp", () => {
       "omp_usage_failed",
       "failed",
       async () => {
-        throw Object.assign(new Error("secret@example.com"), { code: 1 });
-      },
-    ],
-    [
-      "omp_usage_timeout",
-      "failed",
-      async () => {
-        throw Object.assign(new Error("killed"), { killed: true });
+        throw new Error("secret@example.com");
       },
     ],
     ["omp_usage_malformed_json", "failed", async () => "not json"],
@@ -223,6 +242,22 @@ describe("Kimi quota through omp", () => {
     expect(JSON.stringify(report)).not.toContain("secret@example.com");
   });
 
+  it.each([
+    ["a non-zero exit", { status: "ran", exitCode: 1 }],
+    ["a spawn failure", { status: "failed", error: "refresh_spawn_failed" }],
+  ] as const)("reports %s as a failed read", async (_name, run) => {
+    const { adapter } = harness({ run, piKey: "synthetic-key" });
+
+    const report = await adapter.fetchQuota(OPTIONS);
+
+    expect(report.attempts?.[0]).toEqual({
+      source: "omp:kimi-code",
+      status: "failed",
+      error: "omp_usage_failed",
+    });
+    expect(report.source).toBe("api");
+  });
+
   it("serves its own cached numbers as stale, never as a sign-out", async () => {
     const first = await harness({}).adapter.fetchQuota(OPTIONS);
     writeCachedProviders([first]);
@@ -246,7 +281,7 @@ describe("Kimi quota through omp", () => {
   });
 
   it("leaves the verdict to the other sources when omp is not installed", async () => {
-    const { adapter, execFileText } = harness({ installed: false });
+    const { adapter, runDelegate } = harness({ installed: false });
 
     const report = await adapter.fetchQuota(OPTIONS);
 
@@ -259,18 +294,86 @@ describe("Kimi quota through omp", () => {
       status: "skipped",
       error: "omp_cli_unavailable",
     });
-    expect(execFileText).not.toHaveBeenCalled();
+    expect(runDelegate).not.toHaveBeenCalled();
   });
 
   it.each([
     [true, "available"],
     [false, "missing"],
   ])("lists the source in auth (installed: %s)", async (installed, status) => {
-    const { adapter, execFileText } = harness({ installed });
+    const { adapter, runDelegate } = harness({ installed });
 
     const auth = await adapter.inspectAuth(OPTIONS);
 
     expect(auth.sources[0]).toEqual({ source: "omp:kimi-code", status });
-    expect(execFileText).not.toHaveBeenCalled();
+    expect(runDelegate).not.toHaveBeenCalled();
+  });
+});
+
+// The stubs are shebang scripts, so Windows skips these explicitly.
+describe.skipIf(process.platform === "win32")("a real omp process", () => {
+  let directory: string | undefined;
+
+  afterEach(() => {
+    if (directory) rmSync(directory, { recursive: true, force: true });
+  });
+
+  function installOmp(body: string): string {
+    directory = mkdtempSync(join(tmpdir(), "quota-axi-omp-stub-"));
+    const path = join(directory, "omp");
+    writeFileSync(path, `#!${process.execPath}\n${body}\n`);
+    chmodSync(path, 0o755);
+    return path;
+  }
+
+  it("has its report read back after it exits", async () => {
+    const path = installOmp(
+      `process.stdout.write(${JSON.stringify(usage(LIMITS))});`,
+    );
+    const { adapter } = harness({ stub: { path, waitBudgetMs: 10_000 } });
+
+    const report = await adapter.fetchQuota(OPTIONS);
+
+    expect(report.state.sourcesTried).toEqual(["omp:kimi-code"]);
+    expect(report.windows.map((window) => window.id)).toEqual([
+      "five_hour",
+      "weekly",
+    ]);
+  });
+
+  it("is left running past the wait and reported as unconfirmed", async () => {
+    // omp may be renewing its own sign-in, so the budget bounds only the wait.
+    const path = installOmp(`const { writeFileSync } = require("node:fs");
+const here = require("node:path").dirname(process.argv[1]);
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
+  process.on(signal, () => writeFileSync(here + "/signalled", signal));
+}
+setTimeout(() => {
+  process.stdout.write("late report", () => {
+    writeFileSync(here + "/finished", "ok");
+    process.exit(0);
+  });
+}, 1500);`);
+    const { adapter, deleteCachedProvider } = harness({
+      stub: { path, waitBudgetMs: 250 },
+    });
+
+    const report = await adapter.fetchQuota(OPTIONS);
+
+    expect(existsSync(join(directory!, "finished"))).toBe(false);
+    expect(report.attempts?.[0]).toEqual({
+      source: "omp:kimi-code",
+      status: "failed",
+      error: "omp_usage_unconfirmed",
+    });
+    expect(report.state.status).not.toBe("auth_required");
+    expect(deleteCachedProvider).not.toHaveBeenCalled();
+
+    // It finishes on its own: no signal reached it, and its late write worked.
+    await vi.waitFor(
+      () => expect(existsSync(join(directory!, "finished"))).toBe(true),
+      { timeout: 10_000, interval: 50 },
+    );
+    expect(existsSync(join(directory!, "signalled"))).toBe(false);
   });
 });
