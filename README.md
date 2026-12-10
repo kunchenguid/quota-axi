@@ -208,7 +208,7 @@ auth[43]{provider,source,path,status,error}:
   copilot,gh:hosts.yml,~/.config/gh/hosts.yml,available,none
   grok,auth-json,~/.grok/auth.json,available,none
   grok,pi:xai,none,missing,none
-  kimi,omp:kimi-code,none,available,none
+  kimi,omp:kimi-code,none,skipped,none
   kimi,pi:kimi-coding,none,available,none
   kimi,kimi-code-cli,none,available,none
   zai,pi:zai,~/.pi/agent/auth.json,missing,none
