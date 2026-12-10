@@ -66,6 +66,8 @@ delete process.env.QUOTA_AXI_SNAPSHOT;
 delete process.env.QUOTA_AXI_CLAUDE_PROFILES;
 // The same applies to a host that exports its Codex home list.
 delete process.env.QUOTA_AXI_CODEX_HOMES;
+// Magpie tests opt in with an explicit config file.
+process.env.QUOTA_AXI_MAGPIE_CONFIG = "";
 // Theme tests inject the OS probe and opt in themselves; never inherit a
 // system-theme request that would read the developer's appearance settings.
 delete process.env.QUOTA_AXI_THEME;
