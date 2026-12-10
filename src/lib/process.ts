@@ -147,9 +147,13 @@ function commandPathCandidates(command: string): string[] {
   const pathApi = process.platform === "win32" ? path.win32 : path;
   const delimiter =
     process.platform === "win32" ? path.win32.delimiter : path.delimiter;
+  const skipWslDrives =
+    process.platform === "linux" &&
+    Boolean(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP);
   return pathValue
     .split(delimiter)
     .map((entry) => entry.replace(/^"|"$/g, "") || ".")
+    .filter((entry) => !skipWslDrives || !/^\/mnt\/[a-z](?:\/|$)/i.test(entry))
     .flatMap((entry) => executableCandidates(pathApi.join(entry, command)));
 }
 
