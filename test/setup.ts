@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 for (const name of [
   "HTTP_PROXY",
@@ -77,3 +78,10 @@ delete process.env.QUOTA_AXI_THEME;
 // CLI login store is already unreachable because XDG_CONFIG_HOME is sandboxed
 // above. Tests that exercise Muse set their own credential environment.
 delete process.env.META_API_KEY;
+
+// No test may run this machine's real `omp`, which would read the developer's
+// sign-in and ask Kimi for its usage. Tests that exercise omp fake it.
+process.env.PATH = (process.env.PATH ?? "")
+  .split(delimiter)
+  .filter((directory) => !existsSync(join(directory, "omp")))
+  .join(delimiter);
