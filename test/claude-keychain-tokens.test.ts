@@ -749,6 +749,94 @@ describe("a mapped Keychain token is the lane's fallback credential", () => {
     },
   );
 
+  it.each(["token", "stored"])(
+    "never puts the older %s cache back while a native 429's Retry-After replays",
+    async (cacheSource) => {
+      profileDir(".claude", "synthetic-personal");
+      const work = profileDir(".claude-work", "synthetic-work");
+      listProfiles(work);
+      tokenItems.set("fixture-tokens/work", "synthetic-inference-only-work");
+      mapTokens([work, "fixture-tokens/work"]);
+      await grant("fixture-tokens/work");
+      if (cacheSource === "stored") await read();
+      rateLimited.set("synthetic-work", "1800");
+      if (cacheSource === "token") {
+        fetchClaudeNativeQuota.mockImplementation(async () => nativeSuccess());
+        await read(["--allow-claude-inference"]);
+      }
+
+      vi.setSystemTime(Date.parse(now) + 180_000);
+      fetchClaudeNativeQuota.mockResolvedValue({
+        kind: "failure",
+        error: "claude_native_rate_limited",
+        status: "rate_limited",
+        retryAfter: "2026-09-15T10:30:00.000Z",
+        windows: [
+          {
+            ...nativeSuccess().windows[0],
+            percentUsed: 100,
+            percentRemaining: 0,
+          },
+        ],
+      });
+      await read(["--allow-claude-inference"]);
+      const launched = fetchClaudeNativeQuota.mock.calls.length;
+
+      // The vendor said 100% used. The replay cannot repeat those windows,
+      // and the reading cached before them is no longer true
+      vi.setSystemTime(Date.parse(now) + 360_000);
+      const replayed = lane(await read(["--allow-claude-inference"]), work);
+      expect(fetchClaudeNativeQuota).toHaveBeenCalledTimes(launched);
+      expect(replayed.state).toMatchObject({
+        status: "rate_limited",
+        error: "claude_native_rate_limited",
+        retryAfter: "2026-09-15T10:30:00.000Z",
+      });
+      expect(replayed.state.stale).not.toBe(true);
+      expect(replayed.windows).toEqual([]);
+
+      vi.setSystemTime(Date.parse("2026-09-15T10:30:00.001Z"));
+      rateLimited.delete("synthetic-work");
+      fetchClaudeNativeQuota.mockImplementation(async () => nativeSuccess());
+      const after = lane(await read(["--allow-claude-inference"]), work);
+      expect(after.state.status).toBe("fresh");
+    },
+  );
+
+  it("reports a native 429 that carries no windows as the refusal, not as an older reading", async () => {
+    const work = endedLogin(".claude-work");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", work);
+    tokenItems.set("fixture-tokens/work", "synthetic-inference-only-work");
+    mapTokens([work, "fixture-tokens/work"]);
+    await grant("fixture-tokens/work");
+    fetchClaudeNativeQuota.mockImplementation(async () => nativeSuccess());
+    await read(["--allow-claude-inference"]);
+
+    vi.setSystemTime(Date.parse(now) + 180_000);
+    fetchClaudeNativeQuota.mockResolvedValue({
+      kind: "failure",
+      error: "claude_native_rate_limited",
+      status: "rate_limited",
+      retryAfter: "2026-09-15T10:30:00.000Z",
+    });
+    const [refused] = await read(["--allow-claude-inference"]);
+    expect(refused.state).toMatchObject({
+      status: "rate_limited",
+      error: "claude_native_rate_limited",
+      retryAfter: "2026-09-15T10:30:00.000Z",
+    });
+    expect(refused.state.stale).not.toBe(true);
+    expect(refused.windows).toEqual([]);
+
+    // Without the opt-in no inference is replayed, so the refused usage
+    // request still falls back to the token's own snapshot
+    const [plain] = await read();
+    expect(plain).toMatchObject({
+      source: "cache",
+      state: { status: "stale" },
+    });
+  });
+
   it.each([false, true])(
     "does not assert usability from a scope memo with cached quota: %s",
     async (cached) => {

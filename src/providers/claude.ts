@@ -677,7 +677,17 @@ async function fetchClaudeProfileQuota(
 
 type ClaudeTokenPass =
   | { kind: "success"; report: ProviderQuota }
-  | { kind: "failure"; failure: ClaudeFailure; contextId: string }
+  | {
+      kind: "failure";
+      failure: ClaudeFailure;
+      contextId: string;
+      /**
+       * The inference itself was rate limited, now or inside the Retry-After
+       * being replayed. That is the vendor's newest word on this quota, so no
+       * reading cached before it may be served in its place.
+       */
+      supersedesCache?: true;
+    }
   | {
       kind: "unread";
       /** The Keychain error that withheld a present or unverifiable item. */
@@ -852,6 +862,7 @@ async function attemptKeychainTokenQuota(
       windows: native.windows,
     }),
     contextId,
+    ...(native.status === "rate_limited" ? { supersedesCache: true } : {}),
   };
 }
 
@@ -913,9 +924,10 @@ function nativeTokenEnvironment(
  * reading. A definitive rejection of that token retires only the snapshots it
  * produced, and signs the lane out only when the profile's own login was
  * definitively rejected too: a stored login that merely could not be read
- * this time keeps its own report. Otherwise the most recent reading that can
- * still be true is served: the token's own snapshot, or the stale reading the
- * profile's stored login already fell back to.
+ * this time keeps its own report. A rate-limited inference is reported as
+ * itself. Otherwise the most recent reading that can still be true is served:
+ * the token's own snapshot, or the stale reading the profile's stored login
+ * already fell back to.
  */
 function keychainTokenFailureReport(
   tokenPass: Extract<ClaudeTokenPass, { kind: "failure" }>,
@@ -932,7 +944,12 @@ function keychainTokenFailureReport(
     }
     return storedDefinitive ? failedClaudeReport(failure, attempts) : stored;
   }
-  if (failure.windows?.length) return failedClaudeReport(failure, attempts);
+  // A rate-limited inference reports the windows its own response carried,
+  // or the refusal alone. A replay inside its Retry-After has no windows to
+  // repeat, and an older snapshot would put back a number the vendor has
+  // already replaced.
+  if (failure.windows?.length || tokenPass.supersedesCache)
+    return failedClaudeReport(failure, attempts);
   let tokenStale: ProviderQuota | undefined;
   if (failure.staleEligible) {
     try {
