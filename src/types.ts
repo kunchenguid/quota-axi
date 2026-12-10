@@ -485,6 +485,11 @@ export type AuthSourceReport = {
 export type AuthProviderReport = {
   provider: ProviderId;
   accountKey?: string;
+  /**
+   * Credential keys the matching quota row would cover. Used only to match
+   * Magpie bindings; `inspectAccountAuth` strips it before publishing.
+   */
+  accountKeys?: string[];
   sources: AuthSourceReport[];
 };
 

@@ -626,25 +626,35 @@ describe("Magpie subscription quota", () => {
     ]);
     expect(requests).toHaveBeenCalledTimes(2);
   });
-  it("replaces a single native Codex account mapped by its codex-home key in quota and auth", async () => {
+  it("replaces a single native Codex login mapped by its codex-home key in quota and auth", async () => {
     gateway();
     config.accounts = [{ ...bindings[3], nativeAccountKeys: ["codex-home"] }];
     saveConfig();
-    vi.mocked(PROVIDERS.codex.discoverAccounts!).mockResolvedValue([
-      {
-        accountKey: "codex-home",
-        fetchQuota: async () => ({
-          provider: "codex",
-          source: "oauth",
-          windows: [],
-          state: { status: "fresh", stale: false },
-        }),
-        inspectAuth: async () => ({
-          provider: "codex",
-          sources: [{ source: "oauth", status: "available" }],
-        }),
-      },
-    ]);
+    // One native login, no Pi entries and no listed homes: no account lanes.
+    const home = join(dir, "codex-home");
+    mkdirSync(home);
+    const payload = { exp: Math.floor(now.getTime() / 1000) + 3600 };
+    writeFileSync(
+      join(home, "auth.json"),
+      JSON.stringify({
+        tokens: {
+          access_token: `header.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.signature`,
+        },
+      }),
+    );
+    vi.stubEnv("CODEX_HOME", home);
+    vi.stubEnv("PI_CODING_AGENT_DIR", join(dir, "pi-agent"));
+    vi.stubEnv("QUOTA_AXI_CODEX_BINARY", join(dir, "missing-codex"));
+    vi.mocked(PROVIDERS.codex.discoverAccounts!).mockRestore();
+    vi.mocked(PROVIDERS.codex.inspectAuth).mockRestore();
+    // The single-winner read answered by the native store covers codex-home.
+    vi.mocked(PROVIDERS.codex.fetchQuota).mockResolvedValue({
+      provider: "codex",
+      source: "oauth",
+      accountKeys: ["codex-home"],
+      windows: [],
+      state: { status: "fresh", stale: false },
+    });
     const report = await read("codex");
     expect(report.providers.map((row) => row.accountKeys)).toEqual([
       ["magpie-3"],
@@ -658,6 +668,21 @@ describe("Magpie subscription quota", () => {
         accountKey: "magpie-3",
         sources: [{ source: "magpie", status: "available" }],
       },
+    ]);
+
+    config.accounts = [{ ...bindings[3], nativeAccountKeys: [] }];
+    saveConfig();
+    const unmapped = JSON.parse(
+      await authCommand(["--provider", "codex", "--json"], undefined),
+    );
+    expect(
+      unmapped.auth.map((row: Record<string, unknown>) => [
+        row.accountKey,
+        "accountKeys" in row,
+      ]),
+    ).toEqual([
+      ["magpie-3", false],
+      ["default", false],
     ]);
   });
   it.each([

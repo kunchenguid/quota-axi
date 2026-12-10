@@ -200,24 +200,54 @@ async function fetchSingleWinnerQuota(
     cacheKey,
   );
   const ownKeys = report.accountKeys ?? [];
-  const pairedKeys = [CODEX_HOME_ACCOUNT_KEY, PI_CODEX_BUILTIN_ID];
-  if (!ownKeys.some((key) => pairedKeys.includes(key))) {
-    return report;
-  }
-  const nativeStoredAccountId =
-    nativeState.status === "available" || nativeState.status === "expired"
-      ? nativeState.credentials.accountId
-      : undefined;
   if (
-    nativeStoredAccountId === undefined ||
-    nativeStoredAccountId !== resolvedAccountId(builtinResolution)
+    !ownKeys.some((key) => PAIRED_CODEX_KEYS.includes(key)) ||
+    !sameStoredCodexAccount(nativeState, builtinResolution)
   ) {
     return report;
   }
   return {
     ...report,
-    accountKeys: [...new Set([...ownKeys, ...pairedKeys])],
+    accountKeys: [...new Set([...ownKeys, ...PAIRED_CODEX_KEYS])],
   };
+}
+
+const PAIRED_CODEX_KEYS = [CODEX_HOME_ACCOUNT_KEY, PI_CODEX_BUILTIN_ID];
+
+function sameStoredCodexAccount(
+  nativeState: CredentialState,
+  builtinResolution: PiCodexCredentialResolution,
+): boolean {
+  const nativeStoredAccountId =
+    nativeState.status === "available" || nativeState.status === "expired"
+      ? nativeState.credentials.accountId
+      : undefined;
+  return (
+    nativeStoredAccountId !== undefined &&
+    nativeStoredAccountId === resolvedAccountId(builtinResolution)
+  );
+}
+
+/**
+ * The keys a single-winner quota row covers, judged from local stores only:
+ * the first credential that read would send, in its order, plus the paired
+ * key when the native and built-in Pi stores hold the same account.
+ */
+function singleWinnerCredentialKeys(
+  nativeState: CredentialState,
+  builtinResolution: PiCodexCredentialResolution,
+): string[] {
+  const nativeSent =
+    nativeState.status === "available" || nativeState.status === "expired";
+  const piSent =
+    builtinResolution.status === "available" ||
+    (builtinResolution.status === "expired" &&
+      builtinResolution.credentials !== undefined);
+  const own =
+    !nativeSent && piSent ? PI_CODEX_BUILTIN_ID : CODEX_HOME_ACCOUNT_KEY;
+  return sameStoredCodexAccount(nativeState, builtinResolution)
+    ? [...new Set([own, ...PAIRED_CODEX_KEYS])]
+    : [own];
 }
 
 /**
@@ -1131,6 +1161,7 @@ async function inspectAuthWithDependencies(
   const authFile = codexAuthFile();
   const credentialState = readCredentialState(authFile);
   const sources: AuthSourceReport[] = [credentialState.source];
+  let accountKeys: string[] | undefined;
   if (!account || account.includesBuiltinPi) {
     try {
       sources.push(
@@ -1143,10 +1174,21 @@ async function inspectAuthWithDependencies(
         error: "credential_resolution_failed",
       });
     }
+    let builtinResolution: PiCodexCredentialResolution;
+    try {
+      builtinResolution = await dependencies.piCodexBroker.resolve();
+    } catch {
+      builtinResolution = { status: "error" };
+    }
+    accountKeys = singleWinnerCredentialKeys(
+      credentialState,
+      builtinResolution,
+    );
   }
   const binary = await resolveCodexBinary();
   return {
     provider: "codex",
+    ...(accountKeys ? { accountKeys } : {}),
     sources: [
       ...sources,
       {
