@@ -176,7 +176,7 @@ export function createKimiAdapter(
             {
               source: OMP_KIMI_CREDENTIAL_SOURCE,
               status: (await dependencies.ompSource.installed())
-                ? ("available" as const)
+                ? ("skipped" as const)
                 : ("missing" as const),
             },
           ]
@@ -541,6 +541,7 @@ async function acquireKimiQuota(
       defining.cacheContextId,
       attempts,
       dependencies,
+      failures.filter((record) => record !== defining),
     );
   } catch (error) {
     const failure = asKimiFailure(error);
@@ -952,6 +953,7 @@ function failureReport(
   cacheContextId: string | undefined,
   attempts: SourceAttempt[],
   dependencies: KimiDependencies,
+  fallbackFailures: KimiFailureRecord[] = [],
 ): ProviderQuota {
   if (failure.definitiveAuth) {
     try {
@@ -961,15 +963,19 @@ function failureReport(
     }
   }
 
-  if (failure.staleEligible && cacheContextId) {
+  for (const record of [
+    { failure, cacheContextId } as KimiFailureRecord,
+    ...fallbackFailures,
+  ]) {
+    if (!record.failure.staleEligible || !record.cacheContextId) continue;
     try {
-      const cached = dependencies.readCachedProvider(cacheContextId);
+      const cached = dependencies.readCachedProvider(record.cacheContextId);
       const stale = cached
         ? staleKimiReport(
             cached,
-            failure.code,
-            failure.retryAfter,
-            failure.authStatus,
+            record.failure.code,
+            record.failure.retryAfter,
+            record.failure.authStatus,
             attempts,
             dependencies.now(),
           )

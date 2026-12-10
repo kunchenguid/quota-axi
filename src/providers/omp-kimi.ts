@@ -30,6 +30,7 @@ const OMP_WAIT_BUDGET_MS = 15_000;
  * leftover, not a current reading.
  */
 const OMP_MAX_READING_AGE_MS = 10 * 60_000;
+const OMP_MAX_OUTPUT_BYTES = 262_144;
 
 /** omp window id to the `/usages` map key the Kimi normalizer already reads. */
 const OMP_WINDOW_KEYS = new Map([
@@ -130,7 +131,16 @@ async function withOutputFile<T>(
       const reader = await open(file, "r");
       try {
         await removeDirectory();
-        return await use(writer.fd, () => reader.readFile("utf8"));
+        return await use(writer.fd, async () => {
+          const buffer = new Uint8Array(
+            new ArrayBuffer(OMP_MAX_OUTPUT_BYTES + 1),
+          );
+          const { bytesRead } = await reader.read(buffer, 0, buffer.length, 0);
+          if (bytesRead > OMP_MAX_OUTPUT_BYTES) {
+            throw new Error("omp_usage_output_too_large");
+          }
+          return Buffer.from(buffer.subarray(0, bytesRead)).toString("utf8");
+        });
       } finally {
         await reader.close();
       }
@@ -175,6 +185,14 @@ function parseOmpUsage(output: string, now: number): OmpKimiReading {
   }
   if (now - fetchedAt > OMP_MAX_READING_AGE_MS) {
     return { status: "failed", error: "omp_kimi_usage_outdated" };
+  }
+  if (
+    Object.values(usages).some(
+      (detail) =>
+        detail.reset_time !== undefined && Date.parse(detail.reset_time) <= now,
+    )
+  ) {
+    return { status: "failed", error: "omp_kimi_window_expired" };
   }
   return { status: "available", usages, fetchedAt };
 }

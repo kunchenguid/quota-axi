@@ -63,6 +63,7 @@ function harness(options: {
   run?: DelegatedRefreshRun;
   installed?: boolean;
   piKey?: string;
+  fetchImplementation?: typeof globalThis.fetch;
   /** A real synthetic executable, run by the real delegate runner. */
   stub?: { path: string; waitBudgetMs: number };
 }) {
@@ -87,12 +88,14 @@ function harness(options: {
     resolve: vi.fn(async () => ({ status: "missing" as const })),
     inspect: vi.fn(async () => "missing" as const),
   };
-  const fetch = vi.fn(
-    async () =>
-      new Response(JSON.stringify(PI_PAYLOAD), {
-        headers: { "content-type": "application/json" },
-      }),
-  );
+  const fetch =
+    options.fetchImplementation ??
+    vi.fn(
+      async () =>
+        new Response(JSON.stringify(PI_PAYLOAD), {
+          headers: { "content-type": "application/json" },
+        }),
+    );
   const readCachedProvider = vi.fn(readCachedKimiProvider);
   const deleteCachedProvider = vi.fn();
   const adapter = createKimiAdapter({
@@ -223,6 +226,12 @@ describe("Kimi quota through omp", () => {
       "failed",
       async () => usage(LIMITS, { fetchedAt: NOW - 3_600_000 }),
     ],
+    [
+      "omp_kimi_window_expired",
+      "failed",
+      async () => usage([limit("5h", 0.25, NOW), limit("7d", 0.03)]),
+    ],
+    ["omp_usage_failed", "failed", async () => "x".repeat(262_145)],
   ])("hands over to the next source on %s", async (error, status, output) => {
     const { adapter } = harness({ output, piKey: "synthetic-key" });
 
@@ -280,6 +289,34 @@ describe("Kimi quota through omp", () => {
     expect(deleteCachedProvider).not.toHaveBeenCalled();
   });
 
+  it("uses the failed Pi source's own safe cached snapshot after omp fails", async () => {
+    const initial = await harness({
+      installed: false,
+      piKey: "synthetic-key",
+    }).adapter.fetchQuota(OPTIONS);
+    writeCachedProviders([initial]);
+
+    const { adapter } = harness({
+      piKey: "synthetic-key",
+      output: async () => {
+        throw new Error("omp failed");
+      },
+      fetchImplementation: async () => {
+        throw new Error("network failed");
+      },
+    });
+    const report = await adapter.fetchQuota(OPTIONS);
+
+    expect(report).toMatchObject({
+      source: "cache",
+      state: { status: "stale", error: "network_unavailable" },
+    });
+    expect(report.attempts?.map(({ source }) => source)).toEqual([
+      "omp:kimi-code",
+      "pi:kimi-coding",
+    ]);
+  });
+
   it("leaves the verdict to the other sources when omp is not installed", async () => {
     const { adapter, runDelegate } = harness({ installed: false });
 
@@ -298,7 +335,7 @@ describe("Kimi quota through omp", () => {
   });
 
   it.each([
-    [true, "available"],
+    [true, "skipped"],
     [false, "missing"],
   ])("lists the source in auth (installed: %s)", async (installed, status) => {
     const { adapter, runDelegate } = harness({ installed });

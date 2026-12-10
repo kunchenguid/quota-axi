@@ -81,7 +81,28 @@ delete process.env.META_API_KEY;
 
 // No test may run this machine's real `omp`, which would read the developer's
 // sign-in and ask Kimi for its usage. Tests that exercise omp fake it.
-process.env.PATH = (process.env.PATH ?? "")
-  .split(delimiter)
-  .filter((directory) => !existsSync(join(directory, "omp")))
-  .join(delimiter);
+export function pathWithoutOmpExecutables(
+  pathValue: string,
+  platform = process.platform,
+  pathExt = process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD",
+): string {
+  const extensions =
+    platform === "win32"
+      ? [
+          ...new Set(
+            pathExt.split(";").map((extension) => extension.toLowerCase()),
+          ),
+        ]
+      : [""];
+  return pathValue
+    .split(delimiter)
+    .filter(
+      (directory) =>
+        !["", ...extensions].some((extension) =>
+          existsSync(join(directory, `omp${extension}`)),
+        ),
+    )
+    .join(delimiter);
+}
+
+process.env.PATH = pathWithoutOmpExecutables(process.env.PATH ?? "");
