@@ -158,13 +158,15 @@ export function magpieConfigFor(providers: ProviderId[]): Config | undefined {
 
 export function magpieReplacesNativeAccount(
   config: Config | undefined,
-  report: Pick<ProviderQuota, "provider" | "accountKey">,
+  report: Pick<ProviderQuota, "provider" | "accountKey" | "accountKeys">,
 ): boolean {
+  // A sole native lane is keyless but names its credential in `accountKeys`.
+  const keys = [report.accountKey ?? "default", ...(report.accountKeys ?? [])];
   return (
     config?.accounts.some(
       (binding) =>
         binding.provider === report.provider &&
-        binding.nativeAccountKeys.includes(report.accountKey ?? "default"),
+        keys.some((key) => binding.nativeAccountKeys.includes(key)),
     ) ?? false
   );
 }

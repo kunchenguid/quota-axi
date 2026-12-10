@@ -626,6 +626,22 @@ describe("Magpie subscription quota", () => {
     ]);
     expect(requests).toHaveBeenCalledTimes(2);
   });
+  it("replaces a single native Codex reading mapped by its codex-home key", async () => {
+    gateway();
+    config.accounts = [{ ...bindings[3], nativeAccountKeys: ["codex-home"] }];
+    saveConfig();
+    vi.mocked(PROVIDERS.codex.fetchQuota).mockResolvedValue({
+      provider: "codex",
+      source: "oauth",
+      accountKeys: ["codex-home"],
+      windows: [],
+      state: { status: "fresh", stale: false },
+    });
+    const report = await read("codex");
+    expect(report.providers.map((row) => row.accountKeys)).toEqual([
+      ["magpie-3"],
+    ]);
+  });
   it.each([
     "default",
     "codex-home",
