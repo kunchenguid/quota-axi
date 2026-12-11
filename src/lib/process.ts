@@ -144,12 +144,16 @@ function commandPathCandidates(command: string): string[] {
   if (hasPathSeparator(command)) return executableCandidates(command);
   const pathValue = process.env.PATH;
   if (!pathValue) return [];
-  const pathApi = process.platform === "win32" ? path.win32 : path;
+  const pathApi = process.platform === "win32" ? path.win32 : path.posix;
   const delimiter =
-    process.platform === "win32" ? path.win32.delimiter : path.delimiter;
+    process.platform === "win32" ? path.win32.delimiter : path.posix.delimiter;
+  const skipWslDrives =
+    process.platform === "linux" &&
+    Boolean(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP);
   return pathValue
     .split(delimiter)
     .map((entry) => entry.replace(/^"|"$/g, "") || ".")
+    .filter((entry) => !skipWslDrives || !/^\/mnt\/[a-z](?:\/|$)/i.test(entry))
     .flatMap((entry) => executableCandidates(pathApi.join(entry, command)));
 }
 
