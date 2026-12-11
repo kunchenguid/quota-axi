@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { withQuotaSemantics } from "../../src/interpretation.js";
 import { normalizeCursorUsage } from "../../src/providers/cursor.js";
+import { quotaJsonReport, renderQuotaToon } from "../../src/render.js";
 import type { ProviderQuota, QuotaWindow } from "../../src/types.js";
 
 function cursorProvider(windows: QuotaWindow[]): ProviderQuota {
@@ -14,6 +15,148 @@ function cursorProvider(windows: QuotaWindow[]): ProviderQuota {
 }
 
 describe("Cursor quota parsing", () => {
+  it("reports pooled spend headroom separately from exhausted included usage", () => {
+    const result = normalizeCursorUsage({
+      billingCycleEnd: "2026-07-03T00:00:00.000Z",
+      planUsage: {
+        totalPercentUsed: 100,
+        autoPercentUsed: 100,
+        apiPercentUsed: 100,
+      },
+      spendLimitUsage: {
+        pooledLimit: 10000,
+        pooledUsed: 2500,
+        pooledRemaining: 7500,
+      },
+    });
+    const report = withQuotaSemantics(
+      cursorProvider(result?.windows ?? []),
+      "2026-06-20T00:00:00.000Z",
+    );
+    const response = {
+      schemaVersion: 5 as const,
+      generatedAt: "2026-06-20T00:00:00.000Z",
+      providers: [report],
+    };
+
+    expect(result?.windows).toContainEqual(
+      expect.objectContaining({
+        id: "spend_limit:team_pool",
+        label: "team pool spend limit",
+        kind: "credits",
+        percentUsed: 25,
+        percentRemaining: 75,
+        spentUsd: 25,
+        limitUsd: 100,
+        resetsAt: "2026-07-03T00:00:00.000Z",
+      }),
+    );
+    const pool = result?.windows.find(
+      (window) => window.id === "spend_limit:team_pool",
+    );
+    expect(pool?.startsAt).toBeUndefined();
+    expect(pool?.windowSeconds).toBeUndefined();
+    expect(report.quotaSemantics?.effectiveAvailability).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          scope: "all_models",
+          effectivePercentRemaining: 0,
+          runway: expect.objectContaining({ status: "exhausted_now" }),
+        }),
+        expect.objectContaining({
+          scope: "spend:team_pool",
+          effectivePercentRemaining: 75,
+          runway: expect.objectContaining({ status: "unknown" }),
+          selection: expect.objectContaining({ status: "unknown" }),
+        }),
+      ]),
+    );
+    expect(
+      quotaJsonReport(response, false).providers[0]?.windows,
+    ).toContainEqual(
+      expect.objectContaining({
+        id: "spend_limit:team_pool",
+        spentUsd: 25,
+        limitUsd: 100,
+      }),
+    );
+    expect(renderQuotaToon(response, "quota-axi", false)).toContain(
+      "spend:team_pool",
+    );
+  });
+
+  it("derives pooled spend from remaining and retains an individual limit", () => {
+    const result = normalizeCursorUsage({
+      spendLimitUsage: {
+        pooledLimit: 10000,
+        pooledRemaining: 6000,
+        individualLimit: 2000,
+        individualUsed: 500,
+      },
+    });
+
+    expect(result?.windows).toMatchObject([
+      { id: "spend_limit", spentUsd: 5, limitUsd: 20, percentRemaining: 75 },
+      {
+        id: "spend_limit:team_pool",
+        spentUsd: 40,
+        limitUsd: 100,
+        percentRemaining: 60,
+      },
+    ]);
+  });
+
+  it("bounds model usage by an exhausted pool", () => {
+    const result = normalizeCursorUsage({
+      planUsage: { totalPercentUsed: 10 },
+      spendLimitUsage: { pooledLimit: 10000, pooledUsed: 10000 },
+    });
+    const report = withQuotaSemantics(
+      cursorProvider(result?.windows ?? []),
+      "2026-06-20T00:00:00.000Z",
+    );
+
+    expect(report.quotaSemantics?.effectiveAvailability).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          scope: "all_models",
+          effectivePercentRemaining: 0,
+          limitingWindowIds: ["spend_limit:team_pool"],
+        }),
+        expect.objectContaining({
+          scope: "spend:team_pool",
+          effectivePercentRemaining: 0,
+        }),
+      ]),
+    );
+  });
+
+  it.each([undefined, 0, -1, "No Limit"])(
+    "does not invent pooled headroom for an absent or unlimited cap %s",
+    (pooledLimit) => {
+      const result = normalizeCursorUsage({
+        planUsage: { totalPercentUsed: 100 },
+        spendLimitUsage: { pooledLimit, pooledUsed: 0, pooledRemaining: 0 },
+      });
+      expect(result?.windows.map(({ id }) => id)).toEqual(["included_usage"]);
+    },
+  );
+
+  it.each([undefined, -1, 10001])(
+    "does not infer pooled usage from invalid remaining %s",
+    (pooledRemaining) => {
+      const result = normalizeCursorUsage({
+        spendLimitUsage: { pooledLimit: 10000, pooledRemaining },
+      });
+      expect(result?.windows[0]).toMatchObject({
+        id: "spend_limit:team_pool",
+        limitUsd: 100,
+      });
+      expect(result?.windows[0]?.percentRemaining).toBeUndefined();
+      expect(result?.windows[0]?.spentUsd).toBeUndefined();
+    },
+  );
+
   it("normalizes current-period plan usage windows", () => {
     const result = normalizeCursorUsage(
       {
