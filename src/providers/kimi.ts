@@ -34,6 +34,11 @@ import {
   kimiUsageUrl,
 } from "./kimi-code-config.js";
 import {
+  createOmpKimiSource,
+  OMP_KIMI_CREDENTIAL_SOURCE,
+  type OmpKimiSource,
+} from "./omp-kimi.js";
+import {
   createPiKimiCredentialBroker,
   type KimiCredentialBroker,
   type KimiCredentialResolution,
@@ -62,6 +67,9 @@ const PI_KIMI_CACHE_CONTEXT_ID = createHash("sha256")
   .update(
     `kimi-source:${PI_KIMI_CREDENTIAL_SOURCE}\nbase:${DEFAULT_KIMI_CODE_BASE_URL}`,
   )
+  .digest("hex");
+const OMP_KIMI_CACHE_CONTEXT_ID = createHash("sha256")
+  .update(`kimi-source:${OMP_KIMI_CREDENTIAL_SOURCE}`)
   .digest("hex");
 const OPERATION_DEADLINE_MS = 15_000;
 const RESPONSE_LIMIT_BYTES = 262_144;
@@ -103,6 +111,8 @@ type KimiDependencies = {
   deleteCachedProvider: typeof deleteCachedProviderFromDisk;
   now: () => number;
   deadlineMs: number;
+  /** Absent unless supplied, so an adapter built in a test never runs omp. */
+  ompSource?: OmpKimiSource;
 };
 
 type KimiFailureOptions = {
@@ -161,6 +171,17 @@ export function createKimiAdapter(
       return acquisition;
     },
     async inspectAuth(_options: ProviderOptions): Promise<AuthProviderReport> {
+      const ompSources = dependencies.ompSource
+        ? [
+            {
+              source: OMP_KIMI_CREDENTIAL_SOURCE,
+              status: (await dependencies.ompSource.installed())
+                ? ("skipped" as const)
+                : ("missing" as const),
+            },
+          ]
+        : [];
+
       let piInspection;
       try {
         piInspection = await dependencies.broker.inspect();
@@ -204,6 +225,7 @@ export function createKimiAdapter(
       return {
         provider: "kimi",
         sources: [
+          ...ompSources,
           {
             source: PI_KIMI_CREDENTIAL_SOURCE,
             status:
@@ -247,9 +269,14 @@ function cliSourceStatus(
   return inspection;
 }
 
-export const kimiAdapter = createKimiAdapter();
+export const kimiAdapter = createKimiAdapter({
+  ompSource: createOmpKimiSource(),
+});
 
 /**
+ * omp is consulted before these two (see `readOmpKimi`) and hands over on any
+ * failure, because it is a different tool with its own sign-in.
+ *
  * Kimi's two credential stores are independent: either can answer alone. They
  * are consulted in priority order and a source that cannot answer hands over
  * to the next, so a broken store never speaks for a provider whose sibling
@@ -302,16 +329,73 @@ type KimiCandidate =
       credentialPresent: boolean;
     };
 
+type OmpKimiOutcome =
+  | { report: ProviderQuota }
+  | { attempt: SourceAttempt; failure?: KimiFailureRecord };
+
+async function readOmpKimi(source: OmpKimiSource): Promise<OmpKimiOutcome> {
+  const reading = await source.read();
+  if (reading.status !== "available") {
+    const attempt: SourceAttempt = {
+      source: OMP_KIMI_CREDENTIAL_SOURCE,
+      status: reading.status === "missing" ? "skipped" : "failed",
+      error: reading.error,
+    };
+    // An omp that holds no Kimi sign-in has no say in the provider's verdict.
+    // One that failed never asserts a sign-out, and keeps its cached numbers.
+    return reading.status === "missing"
+      ? { attempt }
+      : {
+          attempt,
+          failure: {
+            failure: new KimiFailure(reading.error, { staleEligible: true }),
+            credentialPresent: true,
+            cacheContextId: OMP_KIMI_CACHE_CONTEXT_ID,
+          },
+        };
+  }
+
+  const normalized = normalizeKimiPayload({ usages: reading.usages });
+  const windows = normalized.kind === "windows" ? normalized.windows : [];
+  const untrustedWindowIds =
+    normalized.kind === "windows"
+      ? normalized.diagnostics.map(untrustedWindowId)
+      : [];
+  publishKimiReadingContextId(OMP_KIMI_CACHE_CONTEXT_ID);
+  return {
+    report: {
+      provider: "kimi",
+      label: "Kimi",
+      source: "cli",
+      windows,
+      state: {
+        status: "fresh",
+        stale: false,
+        refreshedAt: new Date(reading.fetchedAt).toISOString(),
+        ...(untrustedWindowIds.length > 0 ? { untrustedWindowIds } : {}),
+        sourcesTried: [OMP_KIMI_CREDENTIAL_SOURCE],
+      },
+      attempts: [{ source: OMP_KIMI_CREDENTIAL_SOURCE, status: "success" }],
+    },
+  };
+}
+
 async function acquireKimiQuota(
   dependencies: KimiDependencies,
 ): Promise<ProviderQuota> {
+  // Read before the deadline starts, so a slow omp leaves the fallbacks theirs.
+  const omp = dependencies.ompSource
+    ? await readOmpKimi(dependencies.ompSource)
+    : undefined;
+  if (omp && "report" in omp) return omp.report;
+
   const controller = new AbortController();
   const deadline = setTimeout(
     () => controller.abort(),
     dependencies.deadlineMs,
   );
-  const attempts: SourceAttempt[] = [];
-  const failures: KimiFailureRecord[] = [];
+  const attempts: SourceAttempt[] = omp ? [omp.attempt] : [];
+  const failures: KimiFailureRecord[] = omp?.failure ? [omp.failure] : [];
   /** The cache identity of the source being consulted, for the failure paths. */
   let cacheContextId: string | undefined;
   /**
@@ -457,6 +541,7 @@ async function acquireKimiQuota(
       defining.cacheContextId,
       attempts,
       dependencies,
+      failures.filter((record) => record !== defining),
     );
   } catch (error) {
     const failure = asKimiFailure(error);
@@ -868,6 +953,7 @@ function failureReport(
   cacheContextId: string | undefined,
   attempts: SourceAttempt[],
   dependencies: KimiDependencies,
+  fallbackFailures: KimiFailureRecord[] = [],
 ): ProviderQuota {
   if (failure.definitiveAuth) {
     try {
@@ -877,15 +963,19 @@ function failureReport(
     }
   }
 
-  if (failure.staleEligible && cacheContextId) {
+  for (const record of [
+    { failure, cacheContextId } as KimiFailureRecord,
+    ...fallbackFailures,
+  ]) {
+    if (!record.failure.staleEligible || !record.cacheContextId) continue;
     try {
-      const cached = dependencies.readCachedProvider(cacheContextId);
+      const cached = dependencies.readCachedProvider(record.cacheContextId);
       const stale = cached
         ? staleKimiReport(
             cached,
-            failure.code,
-            failure.retryAfter,
-            failure.authStatus,
+            record.failure.code,
+            record.failure.retryAfter,
+            record.failure.authStatus,
             attempts,
             dependencies.now(),
           )
@@ -923,7 +1013,7 @@ function staleKimiReport(
 ): ProviderQuota | undefined {
   if (
     cached.provider !== "kimi" ||
-    cached.source !== "api" ||
+    (cached.source !== "api" && cached.source !== "cli") ||
     cached.state.status !== "fresh" ||
     !cached.state.refreshedAt
   ) {

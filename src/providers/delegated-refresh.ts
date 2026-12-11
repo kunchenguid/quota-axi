@@ -47,6 +47,10 @@ import type { SourceAttempt } from "../types.js";
  *   Credentials are never parsed out of vendor output; the refreshed value only
  *   ever comes from re-reading the vendor's own store. Owning no pipe also
  *   means a detached vendor can never block on one quota-axi stopped draining.
+ *   The one caller that needs output, the `omp usage` quota read in
+ *   `omp-kimi.ts`, borrows this runner for its never-signalled wait and passes
+ *   a file it owns as `stdoutFd`. That is a usage report, never a credential,
+ *   and still no pipe.
  * - at most one delegated refresh per credential source per quota read, which
  *   each caller enforces by delegating only on its single recovery path. It is
  *   deliberately per read rather than per process, so a long-running `--tui`
@@ -68,6 +72,11 @@ export type RefreshDelegate = {
   waitBudgetMs: number;
   /** Extra environment forced onto the child, merged last. */
   env?: Readonly<Record<string, string>>;
+  /**
+   * File descriptor, owned by the caller, that takes the child's stdout. A
+   * file and never a pipe. Absent, the output is discarded.
+   */
+  stdoutFd?: number;
 };
 
 export type DelegatedRefreshRun =
@@ -122,7 +131,7 @@ export async function runRefreshDelegate(
         // No pipes either: vendor output is never a credential source, and a
         // child quota-axi has stopped waiting for must not block writing to a
         // pipe nobody drains.
-        stdio: ["ignore", "ignore", "ignore"],
+        stdio: ["ignore", delegate.stdoutFd ?? "ignore", "ignore"],
         // Its own process group, so a signal sent to quota-axi's group - the
         // Ctrl+C that quits a live `--tui` - cannot interrupt a token exchange.
         detached: true,
