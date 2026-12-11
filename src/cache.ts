@@ -149,10 +149,14 @@ export function stampCodexStoredAccountId(
     (provider as CodexStampedQuota)[CODEX_STORED_ACCOUNT_ID] = accountId;
 }
 
+export function codexStoredAccountId(
+  provider: ProviderQuota,
+): string | undefined {
+  return (provider as CodexStampedQuota)[CODEX_STORED_ACCOUNT_ID];
+}
+
 function codexStampContextId(provider: ProviderQuota): string | undefined {
-  return codexAccountContextId(
-    (provider as CodexStampedQuota)[CODEX_STORED_ACCOUNT_ID],
-  );
+  return codexAccountContextId(codexStoredAccountId(provider));
 }
 
 /**
@@ -505,7 +509,8 @@ function readCachedRecord(
  * The stamp is the stored id, not the vendor response id: those can differ
  * while the same token is live, and a later failed probe only has the store.
  * An unstamped snapshot, or a reading whose tried credentials name no account,
- * cannot establish ownership and is withheld from stale fallback.
+ * cannot establish ownership and is withheld from stale fallback. The returned
+ * snapshot carries the matched id as its stamp again.
  */
 export function readCachedCodexProvider(
   accountKey: string | undefined,
@@ -518,13 +523,16 @@ export function readCachedCodexProvider(
       ? [readCachedRecord("codex", undefined)]
       : []),
   ];
-  return records.find(
-    (record) =>
-      record?.credentialContextId !== undefined &&
-      accountIds.some(
-        (id) => codexAccountContextId(id) === record.credentialContextId,
-      ),
-  )?.snapshot;
+  for (const record of records) {
+    if (record?.credentialContextId === undefined) continue;
+    const accountId = accountIds.find(
+      (id) => codexAccountContextId(id) === record.credentialContextId,
+    );
+    if (accountId === undefined) continue;
+    stampCodexStoredAccountId(record.snapshot, accountId);
+    return record.snapshot;
+  }
+  return undefined;
 }
 
 /**
@@ -926,6 +934,7 @@ function toCacheProvider(provider: ProviderQuota): CachedProvider | undefined {
         stale: false,
         refreshedAt: provider.state.refreshedAt,
         untrustedWindowIds: provider.state.untrustedWindowIds,
+        signInFallback: provider.state.signInFallback,
         sourcesTried: provider.state.sourcesTried,
       },
     },
@@ -1106,6 +1115,13 @@ function normalizeCachedProvider(
   if (refreshedAt) snapshot.state.refreshedAt = refreshedAt;
   if (untrustedWindowIds)
     snapshot.state.untrustedWindowIds = untrustedWindowIds;
+  const signInFallback = objectValue(state.signInFallback);
+  const sameAccount = booleanValue(signInFallback?.sameAccount);
+  if (sameAccount !== undefined)
+    snapshot.state.signInFallback = {
+      sameAccount,
+      ...(signInFallback?.tokenExpired === true ? { tokenExpired: true } : {}),
+    };
   if (credits) snapshot.credits = credits;
   const subscription = stringValue(data.subscription);
   if (subscription && CREDENTIAL_CONTEXT_ID.test(subscription))

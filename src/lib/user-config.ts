@@ -2,6 +2,7 @@ import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import type { TuiShow } from "../tui.js";
+import { codexHomeAccountKey, codexHomeIdentity } from "./codex-home.js";
 import { readJsonFile } from "./fs.js";
 
 /**
@@ -35,8 +36,13 @@ export function readTuiShowPreference(
 /** Resolves a lane to the label its card shows. */
 export type TuiAccountLabels = (lane: {
   accountKey?: string;
+  accountKeys?: string[];
   accountLocator?: { path: string };
+  state?: { signInFallback?: { sameAccount: boolean } };
 }) => string | undefined;
+
+/** What a card is called when the Pi login answered for another account. */
+const PI_LOGIN_LABEL = "Pi login";
 
 /**
  * The `--tui` lane names, `tui.accountLabels` in the user config file: an
@@ -47,6 +53,10 @@ export type TuiAccountLabels = (lane: {
  * account key, so a relative path names nothing. An absent, unreadable, or
  * malformed file or setting names nothing; a non-string or blank label skips
  * only that entry.
+ *
+ * A Codex reading that fell back to the Pi login of another account never
+ * takes the failed home's name. It takes the name of another key the same
+ * reading covers (a listed home signed in to that account), else `Pi login`.
  */
 export function readTuiAccountLabels(
   file: string = userConfigFilePath(),
@@ -65,11 +75,27 @@ export function readTuiAccountLabels(
       else accountKeys.set(entry, label.trim());
     }
   }
-  return ({ accountKey, accountLocator }) =>
-    (accountKey && accountKeys.get(accountKey)) ||
-    (accountLocator && paths.size > 0
-      ? paths.get(canonicalPath(accountLocator.path))
-      : undefined);
+  const homeKeys = new Map<string, string>();
+  for (const [path, label] of paths) {
+    homeKeys.set(codexHomeAccountKey(codexHomeIdentity(path)), label);
+  }
+  return (lane) => {
+    if (lane.state?.signInFallback?.sameAccount === false) {
+      for (const key of lane.accountKeys ?? []) {
+        if (key === "codex-home") continue;
+        const label = accountKeys.get(key) ?? homeKeys.get(key);
+        if (label) return label;
+      }
+      return PI_LOGIN_LABEL;
+    }
+    const { accountKey, accountLocator } = lane;
+    return (
+      (accountKey && accountKeys.get(accountKey)) ||
+      (accountLocator && paths.size > 0
+        ? paths.get(canonicalPath(accountLocator.path))
+        : undefined)
+    );
+  };
 }
 
 function expandHome(path: string): string {
