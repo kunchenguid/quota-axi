@@ -99,6 +99,13 @@ export type AgyProbeRuntime = {
  * unknown, so the human report keeps Antigravity in view.
  */
 export const AGY_CLI_NOT_INSTALLED = "agy CLI is not installed";
+/**
+ * `agy -p /quota` hung without output on 2026-12-12 (an orphan burned a full
+ * core for 8h), so the CLI probe is opt-in. Loopback reads stay on.
+ */
+export const AGY_CLI_PROBE_ENV = "QUOTA_AXI_AGY_CLI_PROBE";
+export const AGY_CLI_PROBE_DISABLED =
+  "agy CLI quota probe disabled (set QUOTA_AXI_AGY_CLI_PROBE=1 to enable)";
 export const AGY_NOT_RUNNING = "Antigravity/agy is not running";
 export const AGY_PROCESS_DISCOVERY_UNAVAILABLE =
   "Antigravity process discovery unavailable";
@@ -261,6 +268,9 @@ async function fetchCliQuota(runtime: AgyProbeRuntime): Promise<{
   windows: QuotaWindow[];
   refreshedAt: string;
 }> {
+  if (process.env[AGY_CLI_PROBE_ENV] !== "1") {
+    throw new AgyUnavailableError(AGY_CLI_PROBE_DISABLED);
+  }
   let commandPath: string | undefined;
   try {
     commandPath = await runtime.findCommandPath("agy");

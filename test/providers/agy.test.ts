@@ -22,6 +22,7 @@ import {
 } from "../../src/lib/process.js";
 import { readCachedProvider, writeCachedProviders } from "../../src/cache.js";
 import {
+  AGY_CLI_PROBE_DISABLED,
   agyAdapter,
   fetchQuota,
   fetchQuotaWithRuntime,
@@ -41,12 +42,15 @@ import type { ProviderQuota } from "../../src/types.js";
 
 const originalXdgCacheHome = process.env.XDG_CACHE_HOME;
 const originalPath = process.env.PATH;
+const originalAgyCliProbe = process.env.QUOTA_AXI_AGY_CLI_PROBE;
 const originalWorkingDirectory = process.cwd();
 let tempDir: string | undefined;
 const servers: ReturnType<typeof createServer>[] = [];
 
 beforeEach(() => {
   useTempCache();
+  // Every existing test here exercises the CLI path; the probe itself is opt-in.
+  process.env.QUOTA_AXI_AGY_CLI_PROBE = "1";
 });
 
 afterEach(async () => {
@@ -62,6 +66,8 @@ afterEach(async () => {
   else process.env.XDG_CACHE_HOME = originalXdgCacheHome;
   if (originalPath === undefined) delete process.env.PATH;
   else process.env.PATH = originalPath;
+  if (originalAgyCliProbe === undefined) delete process.env.QUOTA_AXI_AGY_CLI_PROBE;
+  else process.env.QUOTA_AXI_AGY_CLI_PROBE = originalAgyCliProbe;
   process.chdir(originalWorkingDirectory);
   if (tempDir) rmSync(tempDir, { recursive: true, force: true });
   tempDir = undefined;
@@ -1049,6 +1055,27 @@ exec node "$0-cli.js" "$@"
     expect(commands).toContainEqual({
       command: "agy",
       args: ["-p", "/quota", "--output-format", "json"],
+    });
+  });
+
+  it("does not run agy -p /quota unless the probe is explicitly enabled", async () => {
+    delete process.env.QUOTA_AXI_AGY_CLI_PROBE;
+    const commands: Array<{ command: string; args: string[] }> = [];
+    const result = await fetchQuotaWithRuntime(
+      runtimeWith({
+        ps: "",
+        cliQuota: JSON.stringify(fixture("cli-quota.json")),
+        onExec(command, args) {
+          commands.push({ command, args });
+        },
+      }),
+    );
+
+    expect(commands.map((call) => call.command)).not.toContain("agy");
+    expect(result.attempts[0]).toMatchObject({
+      source: "cli",
+      status: "skipped",
+      error: AGY_CLI_PROBE_DISABLED,
     });
   });
 

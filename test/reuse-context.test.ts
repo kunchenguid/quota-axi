@@ -34,6 +34,8 @@ const NOT_SELECTING = new Set([
   "XDG_CACHE_HOME",
   // Names a snapshot file that answers instead of every provider
   "QUOTA_AXI_SNAPSHOT",
+  // Opt-in toggle for the agy CLI probe; it never chooses a credential
+  "QUOTA_AXI_AGY_CLI_PROBE",
 ]);
 
 /** A value no real environment holds, so the cache can be searched for it */
