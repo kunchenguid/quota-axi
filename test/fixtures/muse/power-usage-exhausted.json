@@ -1,0 +1,17 @@
+{
+  "api_key": "SENTINEL-MUSE-ISSUED-KEY-must-never-appear",
+  "is_subs_active": true,
+  "subs_tier_name": "Muse Code Power Usage",
+  "subs_usage": {
+    "window": {
+      "used_percent": 12,
+      "window_duration_mins": 300,
+      "resets_at": 1796583600
+    },
+    "weekly": {
+      "used_percent": 100,
+      "resets_at": 1796601600
+    },
+    "tier": "SENTINEL-TIER-ID02"
+  }
+}

@@ -206,7 +206,8 @@ function semanticsFor(
  * jointly bound every model at `all_models` - Kimi's session-plus-week shape.
  * A window of any other length, an entry that carried no usable percentage, or
  * one of those two windows missing while the other remains, is not folded in:
- * it stays unresolved and leaves the bound non-definitive.
+ * it stays unresolved. A live zero on either trusted cap still proves zero
+ * headroom, but does not supply the missing inputs to spendPriority.
  */
 const MUSE_ACCOUNT_WINDOW_IDS = new Set(["five_hour", "weekly"]);
 
@@ -229,9 +230,8 @@ function museSemantics(
     };
   }
   const bounds = windows.filter(({ id }) => MUSE_ACCOUNT_WINDOW_IDS.has(id));
-  // The two windows jointly bound every model. A live weekly (or five-hour)
-  // figure alone is not a complete bound: the missing partner may still gate
-  // usage, so it stays unresolved rather than publishing a definitive remaining.
+  // A positive reading on one cap cannot establish headroom: the other cap
+  // may still gate usage, so list it as unresolved.
   const missing =
     bounds.length > 0
       ? [...MUSE_ACCOUNT_WINDOW_IDS].filter(
@@ -251,10 +251,10 @@ function museSemantics(
     return {
       status: "partial",
       description:
-        "Muse's five-hour and weekly subscription windows jointly bound every model, but a missing, unrecognized, or unparsed window leaves a bound unknown, so effective remaining is unknown.",
+        "Muse's five-hour and weekly subscription windows jointly bound every model. When any bound is unresolved, effective remaining is unknown unless a live, reported cap is already exhausted.",
       effectiveAvailability:
         bounds.length > 0
-          ? [unresolvedAvailability("all_models", bounds, unresolvedWindowIds)]
+          ? [musePartialAvailability(bounds, unresolvedWindowIds, generatedAt)]
           : [],
       unresolvedWindowIds,
     };
@@ -263,6 +263,39 @@ function museSemantics(
     bounds.length > 0 ? [availability("all_models", bounds, generatedAt)] : [],
     "Muse's five-hour and weekly subscription windows jointly bound every model, so effective remaining is the minimum across them.",
   );
+}
+
+function musePartialAvailability(
+  bounds: QuotaWindow[],
+  unresolvedWindowIds: string[],
+  generatedAt: string,
+): EffectiveAvailability {
+  const scope = unresolvedAvailability(
+    "all_models",
+    bounds,
+    unresolvedWindowIds,
+  );
+  const now = Date.parse(generatedAt);
+  // Each is the subscription's own enforced cap, not a meter inherited by
+  // a narrower scope. An unknown companion cannot raise a measured zero.
+  const exhaustedBounds = bounds.filter(
+    ({ id, percentRemaining, resetsAt }) =>
+      percentRemaining === 0 &&
+      !unresolvedWindowIds.includes(id) &&
+      Date.parse(resetsAt ?? "") > now,
+  );
+  if (exhaustedBounds.length === 0) return scope;
+  return {
+    ...scope,
+    status: "known",
+    effectivePercentRemaining: 0,
+    limitingWindowIds: exhaustedBounds.map(({ id }) => id),
+    runway: computeEffectiveRunway(exhaustedBounds, generatedAt),
+    selection: {
+      status: "unknown",
+      unmeasurableWindowIds: unresolvedWindowIds,
+    },
+  };
 }
 
 /**
