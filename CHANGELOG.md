@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.74](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.73...quota-axi-v0.1.74) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** bump undici to 6.29.2 for four undici advisories ([#427](https://github.com/kunchenguid/quota-axi/issues/427)) ([#429](https://github.com/kunchenguid/quota-axi/issues/429)) ([c35221b](https://github.com/kunchenguid/quota-axi/commit/c35221b458d19391c308b35674521586f0c4993f))
+
 ## [0.1.73](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.72...quota-axi-v0.1.73) (2026-12-10)
 
 
