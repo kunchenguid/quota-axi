@@ -17,8 +17,8 @@ importers:
         specifier: 2.1.0
         version: 2.1.0
       undici:
-        specifier: 6.29.1
-        version: 6.29.1
+        specifier: 6.29.2
+        version: 6.29.2
     devDependencies:
       "@eslint/js":
         specifier: 10.0.1
@@ -1694,10 +1694,10 @@ packages:
         integrity: sha512-mIDEX2ek50x0OlRgxryxsenE5XaQD4on5U2inY7RApK3SOJpofyw7uW2AyfMKkhAxXIceo2DeWGVGwyvng1GNQ==,
       }
 
-  undici@6.29.1:
+  undici@6.29.2:
     resolution:
       {
-        integrity: sha512-EvRlUt/QqAEvXdQeRMYUfwOQsfzpDztykrG2owGEE/rBOBoYv9uF39ZzsNDh4lTFHhTr2XOZjKkYgueD12ZmGA==,
+        integrity: sha512-C+UmjyhIX6k9Mtr3VtxoPU6FmxV44MSEX/y/TSJG67OkAAYdrCUyBf9V9WGGejinKm/x3vj9CYCTmF5NV0cq2w==,
       }
     engines: { node: ">=18.17" }
 
@@ -2660,7 +2660,7 @@ snapshots:
 
   undici-types@6.11.1: {}
 
-  undici@6.29.1: {}
+  undici@6.29.2: {}
 
   uri-js@4.4.1:
     dependencies:
