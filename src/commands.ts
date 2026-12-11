@@ -27,8 +27,17 @@ import { withQuotaSemantics } from "./interpretation.js";
 import { createModelsResponse, MODEL_CATALOG_PROVIDER_IDS } from "./models.js";
 import { providerPresence } from "./lib/source-attempts.js";
 import {
+  ACCOUNT_LABELS_ENV,
+  mergeDeviceReadings,
+  readRemoteDevices,
+  remotesEnabled,
+  type RemoteReadRequest,
+} from "./lib/remote-devices.js";
+import {
+  readRemoteConfig,
   readTuiAccountLabels,
   readTuiShowPreference,
+  type RemoteConfig,
 } from "./lib/user-config.js";
 import { resolveSystemTuiTheme } from "./lib/system-theme.js";
 import { nowIso } from "./lib/time.js";
@@ -54,6 +63,7 @@ import {
   renderQuotaToon,
 } from "./render.js";
 import { formatInterval, runLiveTui, type LiveTuiIo } from "./tui-live.js";
+import type { ProviderPresence } from "./lib/source-attempts.js";
 import {
   detectTuiColorDepth,
   renderQuotaTui,
@@ -93,60 +103,173 @@ export async function quotaCommand(
   };
 
   const maxAgeSeconds = flags.profileOnly ? 0 : readMaxAge(flags);
+  const devices = devicePlan(flags, options);
 
-  if (flags.tui) return quotaTuiReport(flags, options, maxAgeSeconds);
+  if (flags.tui) return quotaTuiReport(flags, options, maxAgeSeconds, devices);
 
   const response = await loadQuota(
     flags.providers,
     options,
     false,
     maxAgeSeconds,
+    devices && withMaxAge(devices, flags, maxAgeSeconds),
   );
   // Presence reads source attempts, which redaction removes, so both the JSON
   // marker and the TOON omission are classified on the complete model first.
   // The same rule as the human report: an explicit --provider never folds,
   // and --full adds the omitted rows back instead of counting them.
   const laneAbsent = response.providers.map(
-    (provider) =>
-      providerPresence(provider, PROVIDERS[provider.provider]) === "absent",
+    (provider) => lanePresence(provider, devices) === "absent",
   );
   if (flags.json) {
     return JSON.stringify(
-      quotaJsonReport(response, flags.full, laneAbsent),
+      quotaJsonReport(withRemoteReadLabels(response), flags.full, laneAbsent),
       null,
       2,
     );
   }
+  // Rows fold per device, so a provider set up on one machine keeps its rows
+  // there. Only a provider set up on no device is counted as omitted.
+  const folds = !flags.full && !flags.explicitProviders;
+  const absentOnDevice = absentGroups(
+    response.providers,
+    laneAbsent,
+    deviceProviderKey,
+  );
+  const shown = folds
+    ? {
+        ...response,
+        providers: response.providers.filter(
+          (provider) => !absentOnDevice.has(deviceProviderKey(provider)),
+        ),
+      }
+    : response;
   return renderQuotaToon(
-    redactedResponse(response, flags.full),
+    redactedResponse(shown, flags.full),
     binPath,
     flags.full,
-    flags.full || flags.explicitProviders
-      ? []
-      : omittedAbsentProviderIds(response.providers, laneAbsent),
+    folds
+      ? [
+          ...absentGroups(
+            response.providers,
+            laneAbsent,
+            (provider) => provider.provider,
+          ),
+        ]
+      : [],
   );
 }
 
 /**
- * Provider ids whose every lane is absent, in first-seen order. One live or
- * uncertain lane keeps the provider's rows; schema 6 folds a provider only
- * when all of its lanes are absent.
+ * When another device is reading this one, each lane carries the name this
+ * device's own config gives it, so its card reads the same over there. Only a
+ * remote read sets the variable; ordinary `--json` output is unchanged.
  */
-function omittedAbsentProviderIds(
+function withRemoteReadLabels(response: QuotaAxiResponse): QuotaAxiResponse {
+  if (!isRemoteRead()) return response;
+  const label = readTuiAccountLabels();
+  return {
+    ...response,
+    providers: response.providers.map((provider) => {
+      const accountLabel = label(provider);
+      return accountLabel ? { ...provider, accountLabel } : provider;
+    }),
+  };
+}
+
+/** Whether another device's multi-device report started this process. */
+function isRemoteRead(): boolean {
+  return process.env[ACCOUNT_LABELS_ENV] === "1";
+}
+
+/** The configured devices and what each remote is asked for. */
+type DevicePlan = { config: RemoteConfig; request: RemoteReadRequest };
+
+/**
+ * The multi-device read, or undefined for a local-only report: nothing
+ * configured, the switch is off, or the read is a fixture or one explicit
+ * credential file, which are local by definition.
+ */
+function devicePlan(
+  flags: QuotaFlags,
+  options: ProviderOptions,
+): DevicePlan | undefined {
+  if (options.credentialMode === "profile-only" || snapshotFile()) {
+    return undefined;
+  }
+  const config = readRemoteConfig();
+  if (!remotesEnabled(config)) return undefined;
+  return {
+    config,
+    request: {
+      ...(flags.explicitProviders ? { providers: flags.providers } : {}),
+      noCredentialRefresh: flags.noCredentialRefresh,
+    },
+  };
+}
+
+/**
+ * Carries the freshness bound to the remotes: an explicit `--max-age` or a
+ * local bound above zero is forwarded; otherwise each remote keeps its own
+ * default, including its own `QUOTA_AXI_MAX_AGE`.
+ */
+function withMaxAge(
+  plan: DevicePlan,
+  flags: QuotaFlags,
+  maxAgeSeconds: number,
+): DevicePlan {
+  const forwarded =
+    flags.maxAgeSeconds !== undefined
+      ? flags.maxAgeSeconds
+      : maxAgeSeconds > 0
+        ? maxAgeSeconds
+        : undefined;
+  return forwarded === undefined
+    ? plan
+    : { ...plan, request: { ...plan.request, maxAgeSeconds: forwarded } };
+}
+
+/**
+ * A lane's presence. This device's lanes read their source attempts; another
+ * device's lanes arrive without attempts, so its own `notSetUp` marker, set
+ * from the same classification there, decides.
+ */
+function lanePresence(
+  provider: ProviderQuota,
+  devices: DevicePlan | undefined,
+): ProviderPresence {
+  if (devices && provider.device !== devices.config.localLabel) {
+    if (provider.state.status === "fresh") return "live";
+    if (provider.state.status === "stale") return "stale";
+    return provider.notSetUp === true ? "absent" : "attention";
+  }
+  return providerPresence(provider, PROVIDERS[provider.provider]);
+}
+
+/**
+ * Groups, named by `keyOf`, whose every lane is absent, in first-seen order.
+ * One live or uncertain lane keeps its group's rows.
+ */
+function absentGroups<Key>(
   providers: ProviderQuota[],
   laneAbsent: readonly boolean[],
-): ProviderId[] {
-  const everyLaneAbsent = new Map<ProviderId, boolean>();
+  keyOf: (provider: ProviderQuota) => Key,
+): Set<Key> {
+  const everyLaneAbsent = new Map<Key, boolean>();
   providers.forEach((provider, index) => {
-    const absent = laneAbsent[index] === true;
+    const key = keyOf(provider);
     everyLaneAbsent.set(
-      provider.provider,
-      (everyLaneAbsent.get(provider.provider) ?? true) && absent,
+      key,
+      (everyLaneAbsent.get(key) ?? true) && laneAbsent[index] === true,
     );
   });
-  return [...everyLaneAbsent.entries()]
-    .filter(([, absent]) => absent)
-    .map(([id]) => id);
+  return new Set(
+    [...everyLaneAbsent].filter(([, absent]) => absent).map(([key]) => key),
+  );
+}
+
+function deviceProviderKey(provider: ProviderQuota): string {
+  return JSON.stringify([provider.device, provider.provider]);
 }
 
 /**
@@ -158,6 +281,7 @@ async function quotaTuiReport(
   flags: QuotaFlags,
   options: ProviderOptions,
   maxAgeSeconds: number,
+  devices: DevicePlan | undefined,
 ): Promise<string> {
   // Human display preferences, so they are read only on this path: TOON and
   // JSON never see them.
@@ -197,11 +321,17 @@ async function quotaTuiReport(
     // Presence reads the source attempts, which redaction removes, so it is
     // derived from the complete model before the renderer sees the report.
     const presence = response.providers.map((provider) =>
-      providerPresence(provider, PROVIDERS[provider.provider]),
+      lanePresence(provider, devices),
     );
     notSetUp = presence.filter((entry) => entry === "absent").length;
-    // Redaction also removes the locator a lane label can be keyed by.
-    const accountLabels = response.providers.map(accountLabel);
+    // Redaction also removes the locator a lane label can be keyed by. This
+    // device's labels name its own config directories, so a lane read on
+    // another device keeps the name that came with it.
+    const accountLabels = response.providers.map((provider) =>
+      devices && provider.device !== devices.config.localLabel
+        ? provider.accountLabel
+        : accountLabel(provider),
+    );
     return renderQuotaTui(redactedResponse(response, flags.full), {
       ...terminal(),
       full: flags.full,
@@ -215,7 +345,13 @@ async function quotaTuiReport(
   if (flags.once || !isInteractiveTerminal()) {
     await resolveTheme();
     return frame(
-      await loadQuota(flags.providers, options, false, maxAgeSeconds),
+      await loadQuota(
+        flags.providers,
+        options,
+        false,
+        maxAgeSeconds,
+        devices && withMaxAge(devices, flags, maxAgeSeconds),
+      ),
     );
   }
 
@@ -236,15 +372,22 @@ async function quotaTuiReport(
     // `r` is an operator asking for a new reading now, so it never reuses
     load: async (trigger) => {
       await resolveTheme();
-      return loadQuota(
-        flags.providers,
-        options,
-        true,
+      const age =
         trigger === "refresh"
           ? 0
           : trigger === "tick"
             ? tickMaxAgeSeconds
-            : maxAgeSeconds,
+            : maxAgeSeconds;
+      return loadQuota(
+        flags.providers,
+        options,
+        true,
+        age,
+        // `r` asks every device for a new reading now.
+        devices &&
+          (trigger === "refresh"
+            ? { ...devices, request: { ...devices.request, maxAgeSeconds: 0 } }
+            : withMaxAge(devices, flags, age)),
       );
     },
     render: frame,
@@ -315,12 +458,23 @@ async function loadQuota(
   options: ProviderOptions,
   live: boolean,
   maxAgeSeconds: number,
+  devices?: DevicePlan,
 ): Promise<QuotaAxiResponse> {
-  const response = await fetchQuota(providers, options, maxAgeSeconds);
+  // This device and every remote are read at the same time. The exit code
+  // reflects this device alone: a remote that is offline is named in the
+  // report, and never makes a good local reading a failure.
+  const [response, remotes] = await Promise.all([
+    fetchQuota(providers, options, maxAgeSeconds),
+    devices
+      ? readRemoteDevices(devices.config, devices.request)
+      : Promise.resolve(undefined),
+  ]);
   const allFailed = response.providers.every(isFailed);
   if (allFailed) process.exitCode = 1;
   else if (live) process.exitCode = undefined;
-  return response;
+  return devices && remotes
+    ? mergeDeviceReadings(response, devices.config.localLabel, remotes)
+    : response;
 }
 
 export async function modelsCommand(
@@ -548,11 +702,13 @@ async function readProvider(
  * How old a reused reading may be: `--max-age`, else the host's
  * `QUOTA_AXI_MAX_AGE`, else `0`, so reuse is opt-in. `--full` is the audit
  * tier, and account identity and source attempts are never cached, so the
- * host variable does not reach it; only an explicit `--max-age` does.
+ * host variable does not reach it; only an explicit `--max-age` does. A read
+ * started by another device always uses `--full` to name its cards, so there
+ * the host variable still applies and this host keeps its vendor-call limit.
  */
 function readMaxAge(flags: QuotaFlags): number {
   if (flags.maxAgeSeconds !== undefined) return flags.maxAgeSeconds;
-  return flags.full ? 0 : (readMaxAgeEnv() ?? 0);
+  return flags.full && !isRemoteRead() ? 0 : (readMaxAgeEnv() ?? 0);
 }
 
 /** Env var naming a quota snapshot file that answers instead of any vendor. */
