@@ -5,6 +5,7 @@ import {
 import { collapseHome } from "./lib/fs.js";
 import { isUsageFetchFailure } from "./providers/usage-fetch-failure.js";
 import type {
+  DeviceReport,
   EffectiveAvailability,
   ProviderId,
   ProviderQuota,
@@ -78,6 +79,8 @@ const TWO_COLUMN_MIN = CARD_WIDTH * 2 + CARD_GUTTER;
 const EFFECTIVE_BAR_WIDTH = 41;
 /** Keeps the longest provider id, a label, and the title's right side on one card row. */
 const ACCOUNT_LABEL_WIDTH = 20;
+/** The separator, one character, and an ellipsis: less names no lane. */
+const MIN_LANE_WIDTH = 5;
 /** 3 gutter + 8 label + bar + 1 + 4 percent + 2 + 6 reset + 1 = CARD_INTERIOR. */
 const WINDOW_BAR_WIDTH = CARD_INTERIOR - 25;
 const MIN_COLUMNS = 80;
@@ -258,21 +261,28 @@ export function renderQuotaTui(
   });
   const { live, stale, attention, absent } = tiers;
   const carded = [...live, ...stale, ...attention];
+  const offlineDevices = (response.devices ?? []).filter(
+    (device) => device.status === "offline",
+  );
   const labelOf = (provider: ProviderQuota): string | undefined =>
     labels.get(provider);
   const card = (provider: ProviderQuota): Card =>
     buildCard(provider, labelOf(provider), generatedAtMs, show);
+  const cards = (): Card[] => [
+    ...carded.map(card),
+    ...offlineDevices.map(buildOfflineDeviceCard),
+  ];
 
   const lines: Line[] = [];
   lines.push([
     {
-      text: `  ${headerText(response, tiers, columns - 2, timeZone)}`,
+      text: `  ${headerText(response, tiers, columns - 2, timeZone, offlineDevices.length)}`,
       style: "dim",
     },
   ]);
   lines.push([]);
-  if (carded.length > 0) {
-    lines.push(...layoutCards(carded.map(card), twoColumn));
+  if (carded.length > 0 || offlineDevices.length > 0) {
+    lines.push(...layoutCards(cards(), twoColumn));
   }
   if (absent.length > 0) {
     if (lines.length > 2) lines.push([]);
@@ -332,7 +342,11 @@ function notSetUpFooter(
   };
   absent.forEach((provider, index) => {
     const lane = labelOf(provider) ?? configuredAccountKey(provider);
-    const name = lane ? `${provider.provider}/${lane}` : provider.provider;
+    const device = provider.device ? ` (${provider.device})` : "";
+    const name = `${truncate(
+      lane ? `${provider.provider}/${lane}` : provider.provider,
+      width - indent - displayWidth(device),
+    )}${device}`;
     const separator = index === 0 ? "" : " · ";
     if (
       used > indent &&
@@ -404,8 +418,10 @@ function headerText(
   tiers: Record<ProviderPresence, ProviderQuota[]>,
   width: number,
   timeZone?: string,
+  offlineDevices = 0,
 ): string {
-  const attention = tiers.attention.length;
+  // A device that gave no reading needs attention like a provider that failed.
+  const attention = tiers.attention.length + offlineDevices;
   const counts = [
     `${tiers.live.length} live`,
     `${tiers.stale.length} stale`,
@@ -429,10 +445,35 @@ function buildCard(
   generatedAtMs: number,
   show: TuiShow,
 ): Card {
-  const name = label ? `${provider.provider} · ${label}` : provider.provider;
   return hasReading(provider)
-    ? buildLiveCard(provider, name, generatedAtMs, show)
-    : buildFailedCard(provider, name);
+    ? buildLiveCard(provider, label, generatedAtMs, show)
+    : buildFailedCard(provider, label);
+}
+
+/**
+ * A card's title text. Once `remotes` is configured it ends with the device
+ * the card was read on, so a long title cuts the lane label before the device.
+ */
+function cardTitle(
+  glyph: string,
+  provider: ProviderQuota,
+  label: string | undefined,
+  markers = "",
+): string {
+  const head = ` ${glyph} ${provider.provider}`;
+  const room = titleRoom(markers) - displayWidth(head);
+  const device = provider.device ? truncate(` · ${provider.device}`, room) : "";
+  const labelRoom = room - displayWidth(device);
+  const lane =
+    label && labelRoom >= MIN_LANE_WIDTH
+      ? truncate(` · ${label}`, labelRoom)
+      : "";
+  return `${head}${lane}${device} `;
+}
+
+/** Columns a card title has left of its markers. */
+function titleRoom(markers: string): number {
+  return CARD_WIDTH - 8 - displayWidth(markers);
 }
 
 /**
@@ -460,7 +501,7 @@ function reusedAge(
 
 function buildLiveCard(
   provider: ProviderQuota,
-  name: string,
+  label: string | undefined,
   generatedAtMs: number,
   show: TuiShow,
 ): Card {
@@ -471,20 +512,22 @@ function buildLiveCard(
     provider.state.reused
       ? reusedAge(provider.state.refreshedAt, generatedAtMs)
       : undefined,
-  ].filter((part): part is string => part !== undefined);
+  ]
+    .filter((part): part is string => part !== undefined)
+    .join(" · ");
   const lines: Line[] = [
     titleLine(
       stale
-        ? { text: ` ◐ ${name} `, style: "warnBold" }
+        ? { text: cardTitle("◐", provider, label, markers), style: "warnBold" }
         : {
-            text: ` ● ${name} `,
+            text: cardTitle("●", provider, label, markers),
             style: `accent:${provider.provider}`,
           },
       [provider.plan, provider.source]
         .filter((part): part is string => part !== undefined)
         .join(" · "),
       border,
-      markers.join(" · "),
+      markers,
     ),
     ...accountCardLines(provider, border),
     interior([], border),
@@ -692,13 +735,16 @@ function windowsOnlyHeadline(stale: boolean, border: CardBorder): Line[] {
   ];
 }
 
-function buildFailedCard(provider: ProviderQuota, name: string): Card {
+function buildFailedCard(
+  provider: ProviderQuota,
+  label: string | undefined,
+): Card {
   const status = provider.state.status;
   const rightTitle =
     status === "auth_required" ? "signed out" : humanize(status);
   const lines: Line[] = [
     titleLine(
-      { text: ` ○ ${name} `, style: "dimBold" },
+      { text: cardTitle("○", provider, label), style: "dimBold" },
       rightTitle,
       "borderDim",
     ),
@@ -739,6 +785,67 @@ function buildFailedCard(provider: ProviderQuota, name: string): Card {
   return lines;
 }
 
+/**
+ * A device that gave no reading: one clearly marked card that says why, drawn
+ * like a failed provider so the other cards stay exactly as they are.
+ */
+function buildOfflineDeviceCard(device: DeviceReport): Card {
+  const border: CardBorder = "borderDim";
+  const lines: Line[] = [
+    titleLine(
+      {
+        text: ` ○ ${device.device} `,
+        style: "dimBold",
+      },
+      "device offline",
+      border,
+    ),
+    interior([], border),
+  ];
+  const body: { text: string; style: StyleName }[] = [
+    ...wrapWords(
+      humanize(device.error ?? "no reading"),
+      CARD_INTERIOR - 4,
+      3,
+    ).map((text) => ({ text, style: "dim" as StyleName })),
+    { text: "excluded from fleet totals", style: "dimmer" },
+  ];
+  for (const entry of body) {
+    lines.push(
+      interior(
+        [
+          {
+            text: `   ${truncate(entry.text, CARD_INTERIOR - 4)}`,
+            style: entry.style,
+          },
+        ],
+        border,
+      ),
+    );
+  }
+  lines.push(interior([], border));
+  lines.push(bottomLine(border));
+  return lines;
+}
+
+/** Word-wrapped to `width`, at most `maxLines` lines, the last one truncated. */
+function wrapWords(text: string, width: number, maxLines: number): string[] {
+  const lines: string[] = [];
+  let current = "";
+  for (const word of text.split(/\s+/).filter(Boolean)) {
+    const next = current ? `${current} ${word}` : word;
+    if (displayWidth(next) <= width || !current) current = next;
+    else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  const kept = lines.slice(0, maxLines);
+  if (lines.length > maxLines) kept[maxLines - 1] += "…";
+  return kept.map((line) => truncate(line, width));
+}
+
 function titleLine(
   name: Segment,
   detail: string,
@@ -747,10 +854,7 @@ function titleLine(
 ): Line {
   // Markers say whether the figures can be trusted, so a long title cuts the
   // plan and source first, then the lane label, and never the markers.
-  const title = `${truncate(
-    name.text.trimEnd(),
-    CARD_WIDTH - 8 - displayWidth(markers),
-  )} `;
+  const title = `${truncate(name.text.trimEnd(), titleRoom(markers))} `;
   const room = CARD_WIDTH - 7 - displayWidth(title);
   const fittedDetail = truncate(
     detail,
@@ -1135,9 +1239,10 @@ function fullFooterLines(provider: ProviderQuota, width: number): string[] {
   const accountKey = configuredAccountKey(provider);
   const accountParts: string[] = [
     provider.provider,
+    ...(provider.device ? [provider.device] : []),
     ...(accountKey ? [accountKey] : []),
   ];
-  const protectedAccountParts = new Set([0]);
+  const protectedAccountParts = new Set(provider.device ? [0, 1] : [0]);
   if (provider.accountLocator)
     accountParts.push(collapseHome(provider.accountLocator.path));
   if (provider.account?.email) accountParts.push(provider.account.email);

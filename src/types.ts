@@ -417,12 +417,34 @@ export type ProviderQuota = {
    * Applied at serialization from `providerPresence`, never by an adapter.
    */
   notSetUp?: true;
+  /**
+   * The device this row was read on. Present on every row only when the user
+   * configured `remotes`; a local-only report never carries it.
+   */
+  device?: string;
+  /**
+   * A readable account name that travels with a multi-device read: the name
+   * the remote's own config gives the lane, else its account's email name.
+   * Dropped from output below `--full`.
+   */
+  accountLabel?: string;
+};
+
+/** One device in a multi-device report: the local machine or a configured remote. */
+export type DeviceReport = {
+  device: string;
+  status: "ok" | "offline";
+  /** Why an offline device gave no reading. Never a credential or raw response. */
+  error?: string;
 };
 
 export type QuotaAxiResponse = {
   generatedAt: string;
-  schemaVersion: 5 | 6;
+  /** 5, or 6 when accounts expand; 7 for a multi-device report. */
+  schemaVersion: 5 | 6 | 7;
   providers: ProviderQuota[];
+  /** Present only when `remotes` is configured: one entry per device. */
+  devices?: DeviceReport[];
   help?: string[];
 };
 

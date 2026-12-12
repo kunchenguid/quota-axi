@@ -6,7 +6,7 @@ function title(
   plan: string,
   stale: boolean,
   reused: boolean,
-  lane: { provider?: ProviderId; label?: string } = {},
+  lane: { provider?: ProviderId; label?: string; device?: string } = {},
 ): string {
   const response: QuotaAxiResponse = {
     generatedAt: "2026-01-01T00:10:00.000Z",
@@ -14,6 +14,7 @@ function title(
     providers: [
       {
         provider: lane.provider ?? "codex",
+        ...(lane.device ? { device: lane.device } : {}),
         source: "oauth",
         plan,
         windows: [],
@@ -81,6 +82,38 @@ describe("--tui card title with a long plan name", () => {
 
     expect(line).toMatch(/^╭─ ◐ opencode-go · w+… ─ stale · reused 10m ─╮$/);
     expect([...line]).toHaveLength(49);
+  });
+
+  it("cuts the lane label before the device name", () => {
+    expect(
+      title("max", false, true, {
+        provider: "claude",
+        label: "work-team-account",
+        device: "Desktop",
+      }),
+    ).toBe("╭─ ● claude · work-tea… · Desktop ─ reused 10m ─╮");
+    for (const device of ["Desktop-home", "Desktop-office"]) {
+      expect(
+        title("max", false, false, { label: "w".repeat(20), device }),
+      ).toContain(`… · ${device} ─`);
+    }
+  });
+
+  it("names the device on each --full footer line", () => {
+    const response: QuotaAxiResponse = {
+      generatedAt: "2026-01-01T00:10:00.000Z",
+      schemaVersion: 5,
+      providers: ["Laptop", "Desktop"].map((device) => ({
+        provider: "codex",
+        device,
+        windows: [],
+        state: { status: "fresh", stale: false, sourcesTried: ["oauth"] },
+      })),
+    };
+    const output = renderQuotaTui(response, { columns: 80, full: true });
+
+    expect(output).toContain("codex · Laptop · tried oauth");
+    expect(output).toContain("codex · Desktop · tried oauth");
   });
 
   it("leaves a title that fits as it was", () => {

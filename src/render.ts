@@ -34,6 +34,8 @@ export function renderHelp(lines: string[]): string {
  */
 type QuotaRow = {
   provider: ProviderId;
+  /** Present on every row once `remotes` is configured, never otherwise. */
+  device?: string;
   accountKey?: string;
   scope: string;
   effectivePercentRemaining: number;
@@ -51,6 +53,7 @@ type QuotaRow = {
  */
 type ExhaustionRow = {
   provider: ProviderId;
+  device?: string;
   accountKey?: string;
   scope: string;
   usableRunwaySeconds: number | string;
@@ -60,7 +63,9 @@ type ExhaustionRow = {
 
 /** Sparse: every non-nominal fact, so uncertainty is named rather than padded. */
 type AttentionRow = {
-  provider: ProviderId;
+  /** `device` marks a row about a whole device rather than one provider. */
+  provider: ProviderId | "device";
+  device?: string;
   accountKey?: string;
   scope: string;
   kind: string;
@@ -164,6 +169,7 @@ function quotaBlocks(response: QuotaAxiResponse): ProviderBlocks {
     blocks.attention.push(...jobRows(provider));
     blocks.attention.push(...scopeAttention);
   }
+  blocks.attention.push(...offlineDeviceRows(response));
   return blocks;
 }
 
@@ -658,6 +664,7 @@ export function redactedResponse(
       ...provider,
       account: undefined,
       accountLocator: undefined,
+      accountLabel: undefined,
       attempts: undefined,
     })),
   };
@@ -771,6 +778,27 @@ function attemptRow(provider: ProviderQuota, attempt: SourceAttempt) {
 function providerColumns(provider: ProviderQuota) {
   return {
     provider: provider.provider,
+    ...(provider.device ? { device: provider.device } : {}),
     ...accountColumns(provider),
   };
+}
+
+/**
+ * One attention row per device that gave no reading, so an offline machine is
+ * named in the report instead of silently missing. Local rows are untouched.
+ */
+function offlineDeviceRows(response: QuotaAxiResponse): AttentionRow[] {
+  return (response.devices ?? [])
+    .filter((device) => device.status === "offline")
+    .map((device) => ({
+      provider: "device",
+      device: device.device,
+      ...(response.providers.some((provider) => provider.accountKey)
+        ? { accountKey: "default" }
+        : {}),
+      scope: "all",
+      kind: "device_offline",
+      detail: device.error ?? UNKNOWN,
+      remedy: NONE,
+    }));
 }
