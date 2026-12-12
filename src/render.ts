@@ -289,6 +289,19 @@ function providerStateRows(
       remedy: NONE,
     });
   }
+  const fallback = provider.state.signInFallback;
+  if (fallback) {
+    const homeState = fallback.tokenExpired
+      ? `default Codex home token expired${DETAIL_SEPARATOR}running codex renews it`
+      : "default Codex home needs sign-in";
+    rows.push({
+      ...providerColumns(provider),
+      scope: "all",
+      kind: "sign_in_fallback",
+      detail: `${homeState}${DETAIL_SEPARATOR}reading from ${provider.source ?? "the Pi login"}`,
+      remedy: fallback.tokenExpired ? "codex" : "codex login",
+    });
+  }
   const unresolved = joinIds(provider.quotaSemantics?.unresolvedWindowIds);
   if (unresolved) {
     rows.push({
