@@ -115,7 +115,7 @@ globalThis.fetch = async (input, init) => {
           state: {
             status: "error",
             error: "provider_unavailable",
-            sourcesTried: ["pi:kimi-coding"],
+            sourcesTried: ["omp:kimi-code", "pi:kimi-coding"],
           },
         },
       ],
