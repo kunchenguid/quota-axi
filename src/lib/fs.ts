@@ -1,4 +1,10 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import { open } from "node:fs/promises";
 import { traceInput } from "./input-trace.js";
 import { createHash } from "node:crypto";
@@ -159,6 +165,63 @@ export function museKeychainAccessMarkerPath(
     .update(JSON.stringify([service, account]))
     .digest("hex");
   return join(cacheDirPath(), `muse-keychain-access-granted-${suffix}`);
+}
+
+/** The non-secret modification timestamp in `security` attribute output. */
+export function keychainItemModificationDate(
+  attributes: string,
+): string | undefined {
+  const hex = /^\s*"mdat"<timedate>=0x((?:[0-9a-fA-F]{2})+)(?:\s|$)/m.exec(
+    attributes,
+  )?.[1];
+  if (hex?.length !== 32) return undefined;
+  const decoded = Buffer.from(hex, "hex").toString("utf8");
+  return /^(\d{14}Z)\0$/.exec(decoded)?.[1];
+}
+
+/** A legacy presence-only marker cannot authorize an item-bound value read. */
+export function hasKeychainAccessMarker(
+  file: string,
+  itemModifiedAt: string | undefined,
+): boolean {
+  if (itemModifiedAt === undefined) {
+    traceInput(file);
+    return false;
+  }
+  const result = readJsonFileResult(file);
+  if (result.status !== "success") return false;
+  const marker = result.value;
+  return (
+    marker !== null &&
+    typeof marker === "object" &&
+    !Array.isArray(marker) &&
+    (marker as Record<string, unknown>).version === 1 &&
+    (marker as Record<string, unknown>).itemModifiedAt === itemModifiedAt
+  );
+}
+
+/** Re-record the grant for the exact item version the user just approved. */
+export function writeKeychainAccessMarkerBestEffort(
+  file: string,
+  itemModifiedAt: string | undefined,
+): void {
+  if (
+    itemModifiedAt === undefined ||
+    hasKeychainAccessMarker(file, itemModifiedAt)
+  )
+    return;
+  try {
+    ensurePrivateParent(file);
+    const temp = `${file}.${process.pid}.tmp`;
+    writeFileSync(temp, `${JSON.stringify({ version: 1, itemModifiedAt })}\n`, {
+      mode: 0o600,
+    });
+    chmodSync(temp, 0o600);
+    renameSync(temp, file);
+    chmodSync(file, 0o600);
+  } catch {
+    return;
+  }
 }
 
 /** Path of Muse's key-endpoint attempt ledger, beside the quota cache. */

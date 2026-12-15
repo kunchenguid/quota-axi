@@ -50,6 +50,16 @@ const tokenA = "gho_synthetic_account_a";
 const tokenB = "gho_synthetic_account_b";
 const appsToken = "gho_synthetic_apps";
 const ghToken = "gho_synthetic_gh";
+const itemModifiedAt = "20260905073405Z";
+function keychainAttributes(): string {
+  const date = Buffer.from(`${itemModifiedAt}\0`).toString("hex");
+  return `keychain: "/fixture/Library/Keychains/login.keychain-db"
+version: 512
+class: "genp"
+attributes:
+    "mdat"<timedate>=0x${date}  "${itemModifiedAt}\\000"
+`;
+}
 const optIn = { allowKeychainPrompt: true, refreshCredentials: false };
 const ordinary = { allowKeychainPrompt: false, refreshCredentials: false };
 const oneShot = [
@@ -125,7 +135,7 @@ beforeEach(() => {
       ? fixture.login === "account-a"
         ? tokenA
         : tokenB
-      : "synthetic metadata";
+      : keychainAttributes();
   });
   vi.mocked(providerFetch).mockImplementation(async () => response());
   vi.stubGlobal("fetch", () => {
@@ -176,7 +186,11 @@ describe("Copilot composed credential boundaries", () => {
       const report = await fetchQuota(optIn);
       expect(report.state.status).toBe("error");
       expect(providerFetch).toHaveBeenCalledTimes(1);
-      expect(execFileText).not.toHaveBeenCalled();
+      expect(
+        vi
+          .mocked(execFileText)
+          .mock.calls.every(([, args]) => !args.includes("-w")),
+      ).toBe(true);
     },
   );
 
@@ -290,16 +304,20 @@ describe("Copilot composed credential boundaries", () => {
     const grants = storedFiles(join(fixture.home, "cache"));
     expect(grants).toHaveLength(2);
     for (const grant of grants) {
-      expect(grant.text).toBe("granted\n");
+      expect(grant.text).toBe(
+        `${JSON.stringify({ version: 1, itemModifiedAt })}\n`,
+      );
       expect(grant.path).not.toMatch(/account-[ab]|gho_/);
     }
   });
 
   it("discards an in-flight account A value before HTTP when selection changes to B", async () => {
-    vi.mocked(execFileText).mockImplementationOnce(async () => {
-      select("account-b");
-      return tokenA;
-    });
+    vi.mocked(execFileText)
+      .mockImplementationOnce(async () => keychainAttributes())
+      .mockImplementationOnce(async () => {
+        select("account-b");
+        return tokenA;
+      });
     const result = await fetchQuota(optIn);
     expect(result.state.error).toBe("selected_account_changed");
     expect(providerFetch).not.toHaveBeenCalled();
@@ -322,7 +340,8 @@ describe("Copilot composed credential boundaries", () => {
         return response(status);
       });
       const output = await quotaCommand(oneShot, undefined);
-      expect(execFileText).toHaveBeenCalledExactlyOnceWith(
+      expect(execFileText).toHaveBeenCalledTimes(2);
+      expect(execFileText).toHaveBeenLastCalledWith(
         "/usr/bin/security",
         [
           "find-generic-password",
@@ -356,7 +375,9 @@ describe("Copilot composed credential boundaries", () => {
         stderr: tokenA,
       });
       const output = await quotaCommand(oneShot, undefined);
-      expect(execFileText).toHaveBeenCalledOnce();
+      expect(execFileText).toHaveBeenCalledTimes(
+        "code" in failure && failure.code === 44 ? 1 : 2,
+      );
       expect(providerFetch).not.toHaveBeenCalled();
       expect(output).not.toContain(tokenA);
       for (const file of storedFiles(fixture.home))

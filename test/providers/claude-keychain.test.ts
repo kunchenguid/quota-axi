@@ -255,7 +255,11 @@ describe("Claude macOS Keychain discovery", () => {
       await import("../../src/lib/fs.js");
     const marker = claudeKeychainAccessMarkerPath("fixture-user", service);
     mkdirSync(dirname(marker), { recursive: true });
-    writeFileSync(marker, "granted\n", { mode: 0o600 });
+    writeFileSync(
+      marker,
+      `${JSON.stringify({ version: 1, itemModifiedAt: "20260913010000Z" })}\n`,
+      { mode: 0o600 },
+    );
     const granted = await inspectAuth({
       ...options,
       allowKeychainPrompt: false,
@@ -272,7 +276,11 @@ describe("Claude macOS Keychain discovery", () => {
       await import("../../src/lib/fs.js");
     const marker = claudeKeychainAccessMarkerPath("fixture-user", service);
     mkdirSync(dirname(marker), { recursive: true });
-    writeFileSync(marker, "granted\n", { mode: 0o600 });
+    writeFileSync(
+      marker,
+      `${JSON.stringify({ version: 1, itemModifiedAt: "20260913010000Z" })}\n`,
+      { mode: 0o600 },
+    );
     const { quotaCommand } = await import("../../src/commands.js");
 
     for (let read = 0; read < 3; read++) {

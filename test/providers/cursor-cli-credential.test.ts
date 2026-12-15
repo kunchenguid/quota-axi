@@ -73,6 +73,19 @@ function writeLinuxAuthFile(accessToken = "linux-auth-token"): void {
 
 type ExecCall = { command: string; args: string[] };
 
+function keychainAttributes(): string {
+  const modifiedAt = "20260905073405Z";
+  const date = Buffer.from(`${modifiedAt}\0`).toString("hex");
+  return `keychain: "/fixture/Library/Keychains/login.keychain-db"
+version: 512
+class: "genp"
+attributes:
+    "acct"<blob>="cursor-user"
+    "mdat"<timedate>=0x${date}  "${modifiedAt}\\000"
+    "svce"<blob>="cursor-access-token"
+`;
+}
+
 /**
  * Stands in for both `sqlite3` (Cursor editor store) and `security` (Cursor CLI
  * keychain store) so every resolved service/account is inspectable.
@@ -103,7 +116,7 @@ function mockProcess(options: {
       }
       if (command === "security") {
         if (options.keychainError) throw options.keychainError;
-        if (!args.includes("-w")) return "keychain item metadata\n";
+        if (!args.includes("-w")) return keychainAttributes();
         return `${options.keychainSecret ?? FAKE_KEYCHAIN_SECRET}\n`;
       }
       throw new Error(`unexpected command ${command}`);
@@ -181,6 +194,16 @@ describe("Cursor CLI keychain credential source", () => {
     expect(result.state.status).toBe("fresh");
     expect(result.account?.email).toBe("person@example.invalid");
     expect(securityCalls(calls)).toEqual([
+      {
+        command: "security",
+        args: [
+          "find-generic-password",
+          "-a",
+          "cursor-user",
+          "-s",
+          "cursor-access-token",
+        ],
+      },
       {
         command: "security",
         args: [
@@ -321,7 +344,9 @@ describe("Cursor CLI keychain credential source", () => {
     });
 
     expect(plain.state.status).toBe("fresh");
-    expect(securityCalls(calls)[0]?.args).toContain("-w");
+    expect(securityCalls(calls).some((call) => call.args.includes("-w"))).toBe(
+      true,
+    );
   });
 
   it("does not touch the keychain when no CLI sign-in is recorded", async () => {
@@ -598,8 +623,8 @@ describe("Cursor editor state.vscdb source (regression)", () => {
       });
       expect(annotated.providers[0]?.state.reason).toBeUndefined();
       expect(annotated.help).toBeUndefined();
-      expect(securityCalls(calls)).toHaveLength(1);
-      expect(securityCalls(calls)[0]?.args).toContain("-w");
+      expect(securityCalls(calls)).toHaveLength(2);
+      expect(securityCalls(calls)[1]?.args).toContain("-w");
       expect(JSON.stringify(result)).not.toContain(FAKE_KEYCHAIN_SECRET);
     },
   );

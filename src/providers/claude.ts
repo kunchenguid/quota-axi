@@ -1,4 +1,3 @@
-import { chmodSync, existsSync, renameSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,8 +11,10 @@ import {
   claudeCredentialContextId,
   claudeKeychainAccessMarkerPath,
   claudeStoredProfileContextId,
-  ensurePrivateParent,
+  hasKeychainAccessMarker,
+  keychainItemModificationDate,
   readJsonFileResult,
+  writeKeychainAccessMarkerBestEffort,
   type JsonFileReadResult,
 } from "../lib/fs.js";
 import { providerFetch } from "../lib/http.js";
@@ -70,7 +71,6 @@ import {
 } from "./delegated-refresh.js";
 import { withUsageFetchFailure } from "./usage-fetch-failure.js";
 import { fetchClaudeNativeQuota } from "./claude-native-quota.js";
-import { traceInput } from "../lib/input-trace.js";
 
 const API_URL = "https://api.anthropic.com/api/oauth/usage";
 const PROFILE_API_URL = "https://api.anthropic.com/api/oauth/profile";
@@ -130,6 +130,11 @@ type KeychainItemPresence = "present" | "missing" | "unknown" | "unreachable";
 type KeychainCandidate = {
   service: string;
   keychain: string;
+  itemModifiedAt?: string;
+};
+type KeychainItem = {
+  status: KeychainItemPresence;
+  itemModifiedAt?: string;
 };
 type KeychainSelection =
   | { status: "present"; item: KeychainCandidate }
@@ -147,6 +152,7 @@ type ClaudeProfileLocations = {
   keychainService: string;
   acceptsOpaqueDefaultItem: boolean;
   keychainPath?: string;
+  keychainItemModifiedAt?: string;
   keychainAccessMarker: string;
   /**
    * Keychain services other reported profiles own. A default selection never
@@ -422,7 +428,7 @@ async function keychainItemPresent(
 ): Promise<boolean> {
   const selection = await listKeychainItem(locations, keychain);
   if (selection.status !== "unknown") return selection.status === "present";
-  return (await readKeychainItemPresence(locations)) === "present";
+  return (await readKeychainItem(locations)).status === "present";
 }
 
 /**
@@ -1509,10 +1515,27 @@ async function readCredentialStates(
     // service/account lookup still searches the whole Keychain search list.
     if (selection.status === "present")
       locations = withDiscoveredKeychainItem(locations, selection.item);
-    if (options.allowKeychainPrompt || hasKeychainAccessMarker(locations)) {
+    const exactItem =
+      selection.status === "unknown"
+        ? await readKeychainItem(locations)
+        : undefined;
+    if (exactItem?.status === "present")
+      locations = {
+        ...locations,
+        keychainItemModifiedAt: exactItem.itemModifiedAt,
+      };
+    if (
+      options.allowKeychainPrompt ||
+      hasKeychainAccessMarker(
+        locations.keychainAccessMarker,
+        locations.keychainItemModifiedAt,
+      )
+    ) {
       states.push(await readKeychainCredentialState(locations));
     } else {
-      states.push(await readSkippedKeychainCredentialState(locations));
+      states.push(
+        await readSkippedKeychainCredentialState(locations, exactItem),
+      );
     }
   }
 
@@ -1521,10 +1544,11 @@ async function readCredentialStates(
 
 async function readSkippedKeychainCredentialState(
   locations: ClaudeProfileLocations,
+  exactItem?: KeychainItem,
 ): Promise<CredentialState> {
   const presence = locations.keychainPath
     ? "present"
-    : await readKeychainItemPresence(locations);
+    : (exactItem?.status ?? (await readKeychainItem(locations)).status);
   return keychainPresenceState(presence);
 }
 
@@ -1564,11 +1588,11 @@ function keychainPresenceState(
   };
 }
 
-async function readKeychainItemPresence(
+async function readKeychainItem(
   locations: ClaudeProfileLocations,
-): Promise<KeychainItemPresence> {
+): Promise<KeychainItem> {
   try {
-    await execFileText(
+    const attributes = await execFileText(
       "security",
       [
         "find-generic-password",
@@ -1579,9 +1603,14 @@ async function readKeychainItemPresence(
       ],
       KEYCHAIN_PRESENCE_TIMEOUT_MS,
     );
-    return "present";
+    return {
+      status: "present",
+      itemModifiedAt: keychainItemModificationDate(attributes),
+    };
   } catch (error) {
-    return isKeychainItemUnreachable(error) ? "unreachable" : "unknown";
+    return {
+      status: isKeychainItemUnreachable(error) ? "unreachable" : "unknown",
+    };
   }
 }
 
@@ -1679,6 +1708,7 @@ function selectKeychainItem(
     const itemAccount = keychainMetadataValue(
       /^\s+"acct"<blob>=(.+)$/m.exec(record)?.[1],
     );
+    const itemModifiedAt = keychainItemModificationDate(record);
     if (service === undefined || itemAccount === undefined) {
       inconclusive = true;
       continue;
@@ -1704,8 +1734,8 @@ function selectKeychainItem(
     const earlier = opaque ? opaqueItems.get(service) : exactItem;
     if (earlier && paths.indexOf(earlier.keychain) <= paths.indexOf(keychain))
       continue;
-    if (opaque) opaqueItems.set(service, { service, keychain });
-    else exactItem = { service, keychain };
+    if (opaque) opaqueItems.set(service, { service, keychain, itemModifiedAt });
+    else exactItem = { service, keychain, itemModifiedAt };
   }
   // The exact selector always wins. Failing that, a default selection cannot
   // re-derive its own opaque suffix, so it accepts one only when a single
@@ -1752,7 +1782,10 @@ async function readKeychainCredentialState(
   } catch (error) {
     return keychainFailureState(error);
   }
-  writeKeychainAccessMarkerBestEffort(locations);
+  writeKeychainAccessMarkerBestEffort(
+    locations.keychainAccessMarker,
+    locations.keychainItemModifiedAt,
+  );
   try {
     return extractCredentialState(
       { status: "success", value: JSON.parse(blob) },
@@ -1778,33 +1811,12 @@ function withDiscoveredKeychainItem(
     ...locations,
     keychainService: item.service,
     keychainPath: item.keychain,
+    keychainItemModifiedAt: item.itemModifiedAt,
     keychainAccessMarker: claudeKeychainAccessMarkerPath(
       locations.keychainAccount,
       item.service,
     ),
   };
-}
-
-function hasKeychainAccessMarker(locations: ClaudeProfileLocations): boolean {
-  traceInput(locations.keychainAccessMarker);
-  return existsSync(locations.keychainAccessMarker);
-}
-
-function writeKeychainAccessMarkerBestEffort(
-  locations: ClaudeProfileLocations,
-): void {
-  try {
-    const file = locations.keychainAccessMarker;
-    if (existsSync(file)) return;
-    ensurePrivateParent(file);
-    const temp = `${file}.${process.pid}.tmp`;
-    writeFileSync(temp, "granted\n", { mode: 0o600 });
-    chmodSync(temp, 0o600);
-    renameSync(temp, file);
-    chmodSync(file, 0o600);
-  } catch {
-    return;
-  }
 }
 
 export function claudeCredentialFile(): string | undefined {
