@@ -7,17 +7,19 @@ import {
   mkdirSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { quotaCommand } from "../../src/commands.js";
 import { writeCachedProviders } from "../../src/cache.js";
 import { fetchQuota } from "../../src/providers/copilot.js";
 import { execFileText } from "../../src/lib/process.js";
 import { providerFetch } from "../../src/lib/http.js";
+import { copilotCliKeychainAccessMarkerPath } from "../../src/lib/fs.js";
 
 const fixture = vi.hoisted(() => ({
   home: "",
   login: "account-a",
+  itemModifiedAt: "",
   platform: "darwin" as NodeJS.Platform,
 }));
 vi.mock("../../src/providers/copilot-cli-credential.js", async (actual) => {
@@ -52,12 +54,13 @@ const appsToken = "gho_synthetic_apps";
 const ghToken = "gho_synthetic_gh";
 const itemModifiedAt = "20260905073405Z";
 function keychainAttributes(): string {
-  const date = Buffer.from(`${itemModifiedAt}\0`).toString("hex");
+  const modifiedAt = fixture.itemModifiedAt;
+  const date = Buffer.from(`${modifiedAt}\0`).toString("hex");
   return `keychain: "/fixture/Library/Keychains/login.keychain-db"
 version: 512
 class: "genp"
 attributes:
-    "mdat"<timedate>=0x${date}  "${itemModifiedAt}\\000"
+    "mdat"<timedate>=0x${date}  "${modifiedAt}\\000"
 `;
 }
 const optIn = { allowKeychainPrompt: true, refreshCredentials: false };
@@ -108,6 +111,7 @@ function resetCalls() {
 
 beforeEach(() => {
   fixture.platform = "darwin";
+  fixture.itemModifiedAt = itemModifiedAt;
   fixture.home = mkdtempSync(join(tmpdir(), "quota-copilot-synthetic-"));
   mkdirSync(join(fixture.home, ".copilot"));
   vi.stubEnv("COPILOT_HOME", join(fixture.home, ".copilot"));
@@ -309,6 +313,52 @@ describe("Copilot composed credential boundaries", () => {
       );
       expect(grant.path).not.toMatch(/account-[ab]|gho_/);
     }
+  });
+
+  it("requires a fresh grant after only the item modification date changes", async () => {
+    expect((await fetchQuota(optIn)).state.status).toBe("fresh");
+    resetCalls();
+    fixture.itemModifiedAt = "20261021021800Z";
+
+    const changed = await fetchQuota(ordinary);
+    expect(changed.state).toMatchObject({
+      error: "keychain_prompt_required",
+      reason: "keychain_access_required",
+    });
+    expect(execFileText).toHaveBeenCalledOnce();
+    expect(vi.mocked(execFileText).mock.calls[0][1]).not.toContain("-w");
+    expect(providerFetch).not.toHaveBeenCalled();
+
+    expect((await fetchQuota(optIn)).state.status).toBe("fresh");
+    resetCalls();
+    const reread = await fetchQuota(ordinary);
+    expect(reread.state.status).toBe("fresh");
+    expect(
+      vi
+        .mocked(execFileText)
+        .mock.calls.some(([, args]) => args.includes("-w")),
+    ).toBe(true);
+    expect(providerFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not authorize a plain read with a legacy literal grant marker", async () => {
+    const config = join(fixture.home, ".copilot/config.json");
+    const marker = copilotCliKeychainAccessMarkerPath(
+      config,
+      "copilot-cli",
+      "https://github.com:account-a",
+    );
+    mkdirSync(dirname(marker), { recursive: true });
+    writeFileSync(marker, "granted\n", { mode: 0o600 });
+
+    const result = await fetchQuota(ordinary);
+    expect(result.state).toMatchObject({
+      error: "keychain_prompt_required",
+      reason: "keychain_access_required",
+    });
+    expect(execFileText).toHaveBeenCalledOnce();
+    expect(vi.mocked(execFileText).mock.calls[0][1]).not.toContain("-w");
+    expect(providerFetch).not.toHaveBeenCalled();
   });
 
   it("discards an in-flight account A value before HTTP when selection changes to B", async () => {
