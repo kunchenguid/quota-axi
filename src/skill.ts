@@ -29,6 +29,7 @@ export const HERMES_TAGS = [
   "minimax",
   "mimo",
   "deepseek",
+  "qwen",
   "openrouter",
   "antigravity",
   "commandcode",

@@ -174,6 +174,11 @@ function semanticsFor(
         provider.windows,
         "MiMo exposes local API authentication, but no first-party read-only quota endpoint is established, so model headroom remains unknown.",
       );
+    case "qwen":
+      return unknownSemantics(
+        provider.windows,
+        "The QwenCloud Token Plan compatible-mode gateway exposes the live model catalogue but no usage or quota route, so quota headroom remains unknown.",
+      );
     case "deepseek":
     case "openrouter":
       return unknownSemantics(
