@@ -66,8 +66,22 @@ type KeychainMock = {
   bundle?: unknown;
   /** Raw string returned instead of a JSON bundle. */
   rawSecret?: string;
+  /** Non-secret item metadata returned by the attribute-only probe. */
+  modifiedAt?: string;
   error?: Error & { code?: number; killed?: boolean };
 };
+
+function keychainAttributes(modifiedAt = "20260905073405Z"): string {
+  const date = Buffer.from(`${modifiedAt}\0`).toString("hex");
+  return `keychain: "/fixture/Library/Keychains/login.keychain-db"
+version: 512
+class: "genp"
+attributes:
+    "acct"<blob>="meta"
+    "mdat"<timedate>=0x${date}  "${modifiedAt}\\000"
+    "svce"<blob>="ai.meta.dev.credentials"
+`;
+}
 
 /** Stands in for the `security` binary so every resolved query is inspectable. */
 function mockSecurity(mock: KeychainMock): { calls: ExecCall[] } {
@@ -79,7 +93,7 @@ function mockSecurity(mock: KeychainMock): { calls: ExecCall[] } {
       if (mock.error) throw mock.error;
       if (mock.bundle === undefined && mock.rawSecret === undefined)
         throw Object.assign(new Error("not found"), { code: 44 });
-      if (!args.includes("-w")) return "keychain item metadata\n";
+      if (!args.includes("-w")) return keychainAttributes(mock.modifiedAt);
       return `${mock.rawSecret ?? JSON.stringify(mock.bundle)}\n`;
     }),
   }));
@@ -206,6 +220,37 @@ describe("Muse Keychain credential source", () => {
     expect(JSON.stringify(report)).not.toContain(MINTED_API_KEY);
   });
 
+  it("requires a fresh grant after the item changes, without reading its value", async () => {
+    const mock: KeychainMock = { bundle: bundle() };
+    const fetchMock = sequentialFetch([
+      jsonResponse(KEY_RESPONSE),
+      jsonResponse(KEY_RESPONSE),
+      jsonResponse(KEY_RESPONSE),
+    ]);
+    const { adapter, calls } = await keychainAdapter(mock, fetchMock);
+
+    expect((await adapter.fetchQuota(PROMPT_OPTIONS)).state.status).toBe(
+      "fresh",
+    );
+    mock.modifiedAt = "20261021021800Z";
+    calls.length = 0;
+
+    const changed = await adapter.fetchQuota(OPTIONS);
+    expect(changed.state.status).toBe("error");
+    expect(changed.state.error).toBe("keychain_prompt_required");
+    expect(calls).toHaveLength(1);
+    expect(calls[0].args).not.toContain("-w");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    expect((await adapter.fetchQuota(PROMPT_OPTIONS)).state.status).toBe(
+      "fresh",
+    );
+    calls.length = 0;
+    const reread = await adapter.fetchQuota(OPTIONS);
+    expect(reread.state).toMatchObject({ status: "fresh" });
+    expect(calls.some((call) => call.args.includes("-w"))).toBe(true);
+  });
+
   it("a recorded grant marker lets a plain call read the value", async () => {
     mockSecurity({ bundle: bundle() });
     const muse = await museModule();
@@ -216,7 +261,11 @@ describe("Muse Keychain credential source", () => {
       "meta",
     );
     mkdirSync(dirname(marker), { recursive: true });
-    writeFileSync(marker, "granted\n", { mode: 0o600 });
+    writeFileSync(
+      marker,
+      `${JSON.stringify({ version: 1, itemModifiedAt: "20260905073405Z" })}\n`,
+      { mode: 0o600 },
+    );
 
     const adapter = muse.createMuseAdapter({
       sources: [muse.createMuseKeychainSource()],

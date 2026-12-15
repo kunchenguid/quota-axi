@@ -101,7 +101,7 @@ function unreachable(): Error {
 }
 
 function mockItems(
-  metadata: string,
+  metadata: string | (() => string),
   readableService = service,
   keychains = [keychain],
 ): void {
@@ -113,7 +113,7 @@ function mockItems(
     }
     if (args[0] === "dump-keychain") {
       expect(args).toEqual(["dump-keychain", ...keychains]);
-      return metadata;
+      return typeof metadata === "function" ? metadata() : metadata;
     }
     expect(args.slice(0, 3)).toEqual([
       "find-generic-password",
@@ -255,7 +255,11 @@ describe("Claude macOS Keychain discovery", () => {
       await import("../../src/lib/fs.js");
     const marker = claudeKeychainAccessMarkerPath("fixture-user", service);
     mkdirSync(dirname(marker), { recursive: true });
-    writeFileSync(marker, "granted\n", { mode: 0o600 });
+    writeFileSync(
+      marker,
+      `${JSON.stringify({ version: 1, itemModifiedAt: "20260913010000Z" })}\n`,
+      { mode: 0o600 },
+    );
     const granted = await inspectAuth({
       ...options,
       allowKeychainPrompt: false,
@@ -272,7 +276,11 @@ describe("Claude macOS Keychain discovery", () => {
       await import("../../src/lib/fs.js");
     const marker = claudeKeychainAccessMarkerPath("fixture-user", service);
     mkdirSync(dirname(marker), { recursive: true });
-    writeFileSync(marker, "granted\n", { mode: 0o600 });
+    writeFileSync(
+      marker,
+      `${JSON.stringify({ version: 1, itemModifiedAt: "20260913010000Z" })}\n`,
+      { mode: 0o600 },
+    );
     const { quotaCommand } = await import("../../src/commands.js");
 
     for (let read = 0; read < 3; read++) {
@@ -294,6 +302,61 @@ describe("Claude macOS Keychain discovery", () => {
         .mocked(fetch)
         .mock.calls.filter(([url]) => String(url).endsWith("/api/oauth/usage")),
     ).toHaveLength(1);
+  });
+
+  it("requires a fresh grant after only the item modification date changes", async () => {
+    let metadata = item();
+    mockItems(() => metadata);
+    const { fetchQuota } = await import("../../src/providers/claude.js");
+    expect((await fetchQuota(options)).state.status).toBe("fresh");
+
+    metadata = item(service, "20261021021800Z");
+    execFileText.mockClear();
+    vi.mocked(fetch).mockClear();
+    const changed = await fetchQuota({
+      ...options,
+      allowKeychainPrompt: false,
+    });
+    expect(changed.state).toMatchObject({
+      error: "keychain_prompt_required",
+    });
+    expect(
+      execFileText.mock.calls.some(([, args]) => args.includes("-w")),
+    ).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+
+    expect((await fetchQuota(options)).state.status).toBe("fresh");
+    execFileText.mockClear();
+    vi.mocked(fetch).mockClear();
+    const reread = await fetchQuota({
+      ...options,
+      allowKeychainPrompt: false,
+    });
+    expect(reread.state.status).toBe("fresh");
+    expect(valueReadArgs()).toContain(service);
+    expect(fetch).toHaveBeenCalled();
+  });
+
+  it("does not authorize a plain read with a legacy literal grant marker", async () => {
+    mockItems(item());
+    const { claudeKeychainAccessMarkerPath } =
+      await import("../../src/lib/fs.js");
+    const marker = claudeKeychainAccessMarkerPath("fixture-user", service);
+    mkdirSync(dirname(marker), { recursive: true });
+    writeFileSync(marker, "granted\n", { mode: 0o600 });
+    const { fetchQuota } = await import("../../src/providers/claude.js");
+
+    const report = await fetchQuota({
+      ...options,
+      allowKeychainPrompt: false,
+    });
+    expect(report.state).toMatchObject({
+      error: "keychain_prompt_required",
+    });
+    expect(
+      execFileText.mock.calls.some(([, args]) => args.includes("-w")),
+    ).toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("never lets a newer explicit-profile item replace the default profile", async () => {
