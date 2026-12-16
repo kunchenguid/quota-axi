@@ -147,8 +147,16 @@ export function readCursorCliIdentity(path: string): IdentityResult {
   if (raw.status === "invalid") return { status: "invalid", error: raw.error };
   const config = objectValue(raw.value);
   const authInfo = objectValue(config?.authInfo);
-  const key = objectValue(config?.serverConfigCache)?.authCacheKey;
-  if (!authInfo || (typeof key === "string" && key.startsWith("auth:grok|")))
+  if (!authInfo) return { status: "missing" };
+  const keys = [
+    authInfo.authCacheKey,
+    objectValue(config?.serverConfigCache)?.authCacheKey,
+  ];
+  if (
+    keys.some(
+      (key) => typeof key === "string" && key.startsWith("auth:grok|user_"),
+    )
+  )
     return { status: "missing" };
   const identity: CursorCliIdentity = {
     email: stringValue(authInfo.email),

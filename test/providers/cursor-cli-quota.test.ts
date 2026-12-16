@@ -550,6 +550,35 @@ describe("Cursor CLI-only quota refresh", () => {
     });
   });
 
+  it("skips Keychain when authInfo identifies Grok Build", async () => {
+    writeFileSync(
+      process.env.CURSOR_CLI_CONFIG!,
+      JSON.stringify({
+        authInfo: {
+          email: "person@example.invalid",
+          authCacheKey: "auth:grok|user_stand-in",
+        },
+      }),
+    );
+    const { calls } = mockProcess({ keychainToken: CLI_TOKEN });
+    const { bearers } = mockUsageApi();
+    await onDarwin(async () => {
+      const { fetchQuota } = await import("../../src/providers/cursor.js");
+      const result = await fetchQuota({
+        allowKeychainPrompt: true,
+        refreshCredentials: false,
+      });
+      expect(result.windows).toEqual([]);
+      expect(result.attempts).toContainEqual({
+        source: "cli-keychain",
+        status: "skipped",
+        error: "credentials_missing",
+      });
+      expect(calls.some((call) => call[0] === "security")).toBe(false);
+      expect(bearers).toEqual([]);
+    });
+  });
+
   it("discards a pre-upgrade Cursor reading for Grok Build even within --max-age", async () => {
     writeGrokBuildCliConfig("auth:grok|user_stand-in");
     const { calls } = mockProcess({ keychainToken: CLI_TOKEN });
@@ -601,29 +630,31 @@ describe("Cursor CLI-only quota refresh", () => {
     });
   });
 
-  it.each([undefined, "auth:Grok|user_stand-in", "auth:auth0|user_stand-in"])(
-    "refreshes Cursor quota without the exact Grok prefix (%s)",
-    async (key) => {
-      writeGrokBuildCliConfig(key);
-      mockProcess({ keychainToken: CLI_TOKEN });
-      const { bearers } = mockUsageApi();
+  it.each([
+    undefined,
+    "auth:Grok|user_stand-in",
+    "auth:auth0|user_stand-in",
+    "auth:grok|team_stand-in",
+  ])("keeps Cursor without the Grok user prefix (%s)", async (key) => {
+    writeGrokBuildCliConfig(key);
+    mockProcess({ keychainToken: CLI_TOKEN });
+    const { bearers } = mockUsageApi();
 
-      await onDarwin(async () => {
-        const { fetchQuota } = await import("../../src/providers/cursor.js");
-        const result = await fetchQuota({
-          allowKeychainPrompt: true,
-          refreshCredentials: false,
-        });
-
-        expect(result.state.status).toBe("fresh");
-        expect(result.attempts).toContainEqual({
-          source: "cli-keychain",
-          status: "success",
-        });
-        expect(bearers.length).toBeGreaterThan(0);
+    await onDarwin(async () => {
+      const { fetchQuota } = await import("../../src/providers/cursor.js");
+      const result = await fetchQuota({
+        allowKeychainPrompt: true,
+        refreshCredentials: false,
       });
-    },
-  );
+
+      expect(result.state.status).toBe("fresh");
+      expect(result.attempts).toContainEqual({
+        source: "cli-keychain",
+        status: "success",
+      });
+      expect(bearers.length).toBeGreaterThan(0);
+    });
+  });
 
   it("leaves the editor-credential fetch path unchanged", async () => {
     writeCliConfig();

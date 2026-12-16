@@ -304,7 +304,7 @@ type CachedProvider = {
  * `authStatus` or superseded sources forward as if they were current.
  */
 type ReuseStamp = {
-  /** {@link reuseContextId} of the process that took the reading. */
+  /** {@link providerReuseContext} for the reading. */
   context: string;
   /** The local files the reading was derived from, and their state then. */
   inputs: string[];
@@ -348,6 +348,7 @@ export function stampReadingInputs(
   (provider as TracedQuota)[READING_INPUTS] = inputs;
 }
 
+/** Older Cursor readings can include Grok Build even when the CLI config is unchanged. */
 function providerReuseContext(
   provider: ProviderId,
   context = reuseContextId(),
