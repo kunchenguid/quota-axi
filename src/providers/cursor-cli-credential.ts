@@ -29,13 +29,6 @@ export const CURSOR_CLI_SOURCE = "cli-keychain";
 export const CURSOR_CLI_AUTHFILE_SOURCE = "cli-authfile";
 export const CURSOR_CLI_KEYCHAIN_SERVICE = "cursor-access-token";
 export const CURSOR_CLI_KEYCHAIN_ACCOUNT = "cursor-user";
-/**
- * Grok Build (the product Cursor became) writes its sign-in to the same
- * `cli-config.json` and Keychain item. That login is the Grok account the
- * grok provider already reports, so the cursor provider treats it as no
- * Cursor sign-in rather than reporting the same account twice.
- */
-export const CURSOR_CLI_GROK_BUILD_ERROR = "grok_build_sign_in";
 
 const KEYCHAIN_PROMPT_TIMEOUT_MS = 60_000;
 const KEYCHAIN_PRESENCE_TIMEOUT_MS = 5_000;
@@ -54,7 +47,6 @@ export type CursorCliCredentialState =
 
 type IdentityResult =
   | { status: "present"; identity: CursorCliIdentity }
-  | { status: "grok-build" }
   | { status: "missing" }
   | { status: "invalid"; error: string };
 
@@ -92,17 +84,6 @@ export async function readCursorCliCredentialState(
 
   const identityResult = readCursorCliIdentity(path);
   if (identityResult.status === "missing") return missingState(path);
-  if (identityResult.status === "grok-build") {
-    return {
-      status: "missing",
-      source: {
-        source: CURSOR_CLI_SOURCE,
-        path,
-        status: "missing",
-        error: CURSOR_CLI_GROK_BUILD_ERROR,
-      },
-    };
-  }
   if (identityResult.status === "invalid") {
     return {
       status: "invalid",
@@ -164,28 +145,17 @@ export function readCursorCliIdentity(path: string): IdentityResult {
   const raw = readJsonFileResult(path);
   if (raw.status === "missing") return { status: "missing" };
   if (raw.status === "invalid") return { status: "invalid", error: raw.error };
-  const authInfo = objectValue(objectValue(raw.value)?.authInfo);
-  if (!authInfo) return { status: "missing" };
-  if (isGrokBuildAuthInfo(authInfo)) return { status: "grok-build" };
+  const config = objectValue(raw.value);
+  const authInfo = objectValue(config?.authInfo);
+  const key = objectValue(config?.serverConfigCache)?.authCacheKey;
+  if (!authInfo || (typeof key === "string" && key.startsWith("auth:grok|")))
+    return { status: "missing" };
   const identity: CursorCliIdentity = {
     email: stringValue(authInfo.email),
     userId: stringValue(authInfo.userId) ?? stringValue(authInfo.authId),
   };
   if (!identity.email && !identity.userId) return { status: "missing" };
   return { status: "present", identity };
-}
-
-/**
- * A Grok Build sign-in names its identity provider `grok`: `authId` is
- * `grok|user_...` and the auth cache key, when written, is `auth:grok|...`.
- */
-function isGrokBuildAuthInfo(authInfo: Record<string, unknown>): boolean {
-  const authId = stringValue(authInfo.authId)?.toLowerCase();
-  const authCacheKey = stringValue(authInfo.authCacheKey)?.toLowerCase();
-  return (
-    authId?.startsWith("grok|") === true ||
-    authCacheKey?.startsWith("auth:grok|") === true
-  );
 }
 
 async function readKeychainAccessToken(

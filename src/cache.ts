@@ -348,6 +348,15 @@ export function stampReadingInputs(
   (provider as TracedQuota)[READING_INPUTS] = inputs;
 }
 
+function providerReuseContext(
+  provider: ProviderId,
+  context = reuseContextId(),
+): string {
+  return provider === "cursor"
+    ? createHash("sha256").update(`cursor-v2:${context}`).digest("hex")
+    : context;
+}
+
 /**
  * The last successful reading of `provider`, when it was taken by a process
  * making the same credential selection as this one, no local file it was
@@ -359,7 +368,7 @@ export function readReusableProviders(
   provider: ProviderId,
   maxAgeSeconds: number,
   now: number = Date.now(),
-  contextId: string = reuseContextId(),
+  contextId: string = providerReuseContext(provider),
 ): ProviderQuota[] | undefined {
   if (!(maxAgeSeconds > 0) || excludeFromFreshReuse(provider)) return undefined;
   const records = readCacheProviders().filter(
@@ -400,7 +409,7 @@ export function readReusableProviders(
  */
 export function fetchLockPathFor(
   provider: ProviderId,
-  contextId: string = reuseContextId(),
+  contextId: string = providerReuseContext(provider),
 ): string {
   const key = createHash("sha256")
     .update(JSON.stringify(["fetch-lock-v1", provider, contextId]))
@@ -742,9 +751,10 @@ function reuseStampsFor(
     )
       continue;
     context ??= reuseContextId();
+    const providerContext = providerReuseContext(id, context);
     lanes.forEach((provider, lane) => {
       stamps.set(provider, {
-        context: context as string,
+        context: providerContext,
         inputs: inputs.paths,
         inputsDigest: inputs.digest,
         readingAt,
