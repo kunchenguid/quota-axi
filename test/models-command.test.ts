@@ -179,7 +179,7 @@ describe("models command", () => {
     });
 
     const json = JSON.parse(await capture(["models", "--json"]));
-    expect(json.models).toHaveLength(17);
+    expect(json.models).toHaveLength(19);
     expect(process.exitCode).toBe(1);
 
     process.exitCode = undefined;
