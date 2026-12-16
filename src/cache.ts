@@ -409,7 +409,7 @@ export function readReusableProviders(
  */
 export function fetchLockPathFor(
   provider: ProviderId,
-  contextId: string = providerReuseContext(provider),
+  contextId: string = reuseContextId(),
 ): string {
   const key = createHash("sha256")
     .update(JSON.stringify(["fetch-lock-v1", provider, contextId]))
