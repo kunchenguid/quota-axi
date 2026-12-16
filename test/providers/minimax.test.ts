@@ -27,7 +27,7 @@ describe("MiniMax provider", () => {
     const request = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         expect(String(input)).toBe(
-          "https://api.minimax.io/v1/token_plan/remains",
+          "https://api.minimax.io/backend/account/token_plan/remains_percent",
         );
         expect(new Headers(init?.headers).get("authorization")).toBe(
           `Bearer ${KEY}`,
@@ -168,7 +168,7 @@ describe("MiniMax provider", () => {
     expect(deleteCachedProvider).not.toHaveBeenCalled();
   });
 
-  it.each([1004, 2049])(
+  it.each([1003, 1004, 1016, 2049])(
     "tries CLI config after MiniMax application auth error %s",
     async (statusCode) => {
       const request = vi.fn(async (_url: string, init?: RequestInit) => {
@@ -365,6 +365,188 @@ describe("MiniMax provider", () => {
       expect.objectContaining({ id: "limit:1", kind: "unknown" }),
     ]);
     expect(unrecognized.untrustedWindowIds).toEqual(["limit:1"]);
+  });
+
+  it("reads used_count as spent, not as the amount left", () => {
+    const remaining = (used: number) =>
+      normalizeMiniMaxPayload({
+        model_remains: [
+          {
+            model_name: "general",
+            start_time: 1796374987854,
+            end_time: 1796392987854,
+            current_interval_total_count: 100,
+            current_interval_used_count: used,
+            current_interval_status: 1,
+          },
+        ],
+      }).windows[0]?.percentRemaining;
+    expect(remaining(25)).toBe(75);
+    expect(remaining(100)).toBe(0);
+    expect(remaining(-1)).toBeUndefined();
+    expect(remaining(101)).toBeUndefined();
+  });
+
+  it.each(["%", " %", "", "n/a%"])(
+    "withholds a percentage when used_percent is %j",
+    (used) => {
+      const { windows } = normalizeMiniMaxPayload({
+        model_remains: [
+          {
+            model_name: "general",
+            current_interval_used_percent: used,
+            current_interval_total_percent: "100%",
+            current_interval_status: 1,
+          },
+        ],
+      });
+      expect(windows).toHaveLength(1);
+      expect(windows[0]?.percentRemaining).toBeUndefined();
+    },
+  );
+
+  it("reads the documented plan response, which has no start times", () => {
+    expect(
+      normalizeMiniMaxPayload({
+        model_remains: [
+          {
+            model_name: "general",
+            current_interval_used_percent: "8%",
+            current_interval_total_percent: "100%",
+            current_interval_status: 1,
+            end_time: 1796731215319,
+            remains_time: 1553506,
+            current_weekly_used_percent: "19%",
+            current_weekly_total_percent: "100%",
+            current_weekly_status: 1,
+            weekly_end_time: 1797274352477,
+            weekly_remains_time: 544690664,
+          },
+        ],
+        base_resp: { status_code: 0, status_msg: "success" },
+      }).windows,
+    ).toEqual([
+      expect.objectContaining({
+        id: "model:general:5h",
+        percentRemaining: 92,
+        windowSeconds: 18_000,
+        resetsAt: new Date(1796731215319).toISOString(),
+      }),
+      expect.objectContaining({
+        id: "model:general:7d",
+        percentRemaining: 81,
+        windowSeconds: 604_800,
+        resetsAt: new Date(1797274352477).toISOString(),
+      }),
+    ]);
+  });
+
+  it("omits a window the plan reports as having no limit", () => {
+    const { windows } = normalizeMiniMaxPayload({
+      model_remains: [
+        {
+          model_name: "general",
+          current_interval_total_count: -1,
+          current_interval_used_count: -1,
+          current_interval_used_percent: "0%",
+          current_interval_total_percent: "100%",
+          current_interval_status: 3,
+          current_weekly_used_percent: "19%",
+          current_weekly_total_percent: "100%",
+          current_weekly_status: 1,
+          weekly_end_time: 1797274352477,
+        },
+      ],
+    });
+    expect(windows).toEqual([
+      expect.objectContaining({ id: "model:general:7d", percentRemaining: 81 }),
+    ]);
+  });
+
+  it("omits a no-limit window even when it carries a positive total count", () => {
+    const { windows } = normalizeMiniMaxPayload({
+      model_remains: [
+        {
+          model_name: "general",
+          current_interval_total_count: 100,
+          current_interval_used_percent: "0%",
+          current_interval_total_percent: "100%",
+          current_interval_status: 3,
+          current_weekly_used_percent: "19%",
+          current_weekly_total_percent: "100%",
+          current_weekly_status: 1,
+          weekly_end_time: 1797274352477,
+        },
+      ],
+    });
+    expect(windows).toEqual([
+      expect.objectContaining({ id: "model:general:7d", percentRemaining: 81 }),
+    ]);
+  });
+
+  it("reads the plan endpoint's total and used percent pair for a plan-wide row", () => {
+    expect(
+      normalizeMiniMaxPayload({
+        model_remains: [
+          {
+            model_name: "general",
+            start_time: 1796374987854,
+            end_time: 1796392987854,
+            remains_time: 17999997,
+            current_interval_total_count: -1,
+            current_interval_used_count: -1,
+            current_interval_remains_count: -1,
+            current_interval_used_percent: "0%",
+            current_interval_total_percent: "100%",
+            current_interval_status: 1,
+            weekly_start_time: 1796372929861,
+            weekly_end_time: 1796977729861,
+            weekly_remains_time: 602742004,
+            current_weekly_total_count: -1,
+            current_weekly_used_count: -1,
+            current_weekly_remains_count: -1,
+            current_weekly_used_percent: "19%",
+            current_weekly_total_percent: "100%",
+            current_weekly_status: 1,
+          },
+        ],
+      }).windows,
+    ).toEqual([
+      expect.objectContaining({
+        id: "model:general:5h",
+        kind: "model",
+        percentRemaining: 100,
+        percentUsed: 0,
+        windowSeconds: 18_000,
+      }),
+      expect.objectContaining({
+        id: "model:general:7d",
+        kind: "model",
+        percentRemaining: 81,
+        percentUsed: 19,
+        windowSeconds: 604_800,
+      }),
+    ]);
+  });
+
+  it("withholds a percentage when a row reports neither percent nor counts", () => {
+    const { windows } = normalizeMiniMaxPayload({
+      model_remains: [
+        {
+          model_name: "general",
+          start_time: 1796374987854,
+          end_time: 1796392987854,
+          current_interval_total_count: -1,
+          current_interval_used_count: -1,
+          current_interval_status: 1,
+        },
+      ],
+    });
+    expect(windows).toEqual([
+      expect.objectContaining({ id: "model:general:5h", kind: "model" }),
+    ]);
+    expect(windows[0]?.percentRemaining).toBeUndefined();
+    expect(windows[0]?.percentUsed).toBeUndefined();
   });
 
   it("reports a China-deployment balance as CNY", async () => {
@@ -693,6 +875,10 @@ describe("MiniMax provider", () => {
           new Headers(init?.headers).get("authorization"),
         ),
       ).toEqual(["Bearer stale-oauth-token", "Bearer sk-api-synthetic"]);
+      expect(request.mock.calls.map(([url]) => url)).toEqual([
+        "https://api.minimax.io/v1/token_plan/remains",
+        "https://api.minimax.io/account/query_balance",
+      ]);
       expect(report).toMatchObject({
         state: { status: "fresh" },
         credits: { remaining: 12.5, unit: "usd" },

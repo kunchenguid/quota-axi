@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { main } from "../src/cli.js";
 import { PROVIDERS } from "../src/providers/index.js";
+import { createMiniMaxAdapter } from "../src/providers/minimax.js";
 import type {
   ProviderAdapter,
   ProviderId,
@@ -147,6 +148,57 @@ describe("models command", () => {
     expect(json.unmatchedWindowIds).toEqual(["claude/model:unmapped"]);
   });
 
+  it("joins MiniMax plan models to the vendor's shared general quota", async () => {
+    const now = Date.now();
+    PROVIDERS.minimax = createMiniMaxAdapter({
+      credential: () => ({
+        status: "available",
+        key: "synthetic-minimax-key",
+        source: "pi:minimax",
+        baseUrl: "https://api.minimax.io",
+      }),
+      fetch: async () =>
+        new Response(
+          JSON.stringify({
+            model_remains: [
+              {
+                model_name: "general",
+                current_interval_used_percent: "8%",
+                current_interval_total_percent: "100%",
+                current_interval_status: 1,
+                end_time: now + 3_600_000,
+                current_weekly_used_percent: "19%",
+                current_weekly_total_percent: "100%",
+                current_weekly_status: 1,
+                weekly_end_time: now + 5 * 86_400_000,
+              },
+            ],
+            base_resp: { status_code: 0, status_msg: "success" },
+          }),
+        ),
+    });
+
+    const json = JSON.parse(
+      await capture(["models", "--provider", "minimax", "--json"]),
+    );
+    for (const id of ["minimax-m4", "minimax-m3.1-flash"]) {
+      expect(json.models).toContainEqual(
+        expect.objectContaining({
+          provider: "minimax",
+          id,
+          quotaScopes: ["model:general"],
+          effective: expect.objectContaining({
+            status: "known",
+            effectivePercentRemaining: 81,
+          }),
+        }),
+      );
+    }
+    expect(json.unmatchedWindowIds ?? []).not.toContain(
+      "minimax/model:general",
+    );
+  });
+
   it("validates Codex homes when Claude swap is enabled", async () => {
     vi.stubEnv("QUOTA_AXI_CLAUDE_SWAP", "1");
     vi.stubEnv("QUOTA_AXI_CODEX_HOMES", "relative-home");
@@ -179,7 +231,7 @@ describe("models command", () => {
     });
 
     const json = JSON.parse(await capture(["models", "--json"]));
-    expect(json.models).toHaveLength(17);
+    expect(json.models).toHaveLength(19);
     expect(process.exitCode).toBe(1);
 
     process.exitCode = undefined;

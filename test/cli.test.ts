@@ -1608,7 +1608,7 @@ describe("new provider public quota output", () => {
     const fetch = vi.fn(
       async (input: RequestInfo | URL, init?: RequestInit) => {
         expect(String(input)).toBe(
-          "https://api.minimax.io/v1/token_plan/remains",
+          "https://api.minimax.io/backend/account/token_plan/remains_percent",
         );
         expect(new Headers(init?.headers).get("authorization")).toBe(
           `Bearer ${key}`,
