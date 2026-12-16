@@ -75,6 +75,20 @@ function writeCliConfig(): void {
   );
 }
 
+/** The shape Grok Build writes after Cursor became Grok Build. */
+function writeGrokBuildCliConfig(authInfo: Record<string, unknown>): void {
+  writeFileSync(
+    process.env.CURSOR_CLI_CONFIG!,
+    JSON.stringify({
+      authInfo: {
+        email: "person@example.invalid",
+        userId: 476135526,
+        ...authInfo,
+      },
+    }),
+  );
+}
+
 function writeCliAuthFile(): void {
   writeFileSync(
     process.env.CURSOR_CLI_CONFIG!,
@@ -528,6 +542,67 @@ describe("Cursor CLI-only quota refresh", () => {
 
       expect(result.state.status).toBe("auth_required");
       expect(result.state.error).toBe("Cursor sign-in required");
+    });
+  });
+
+  it.each([
+    ["authId", { authId: "grok|user_stand-in" }],
+    ["authCacheKey", { authCacheKey: "auth:grok|user_stand-in" }],
+  ])(
+    "reports a Grok Build sign-in (%s) as not set up instead of a duplicate Grok row",
+    async (_marker, authInfo) => {
+      writeGrokBuildCliConfig(authInfo);
+      const { calls } = mockProcess({ keychainToken: CLI_TOKEN });
+      const fetchSpy = vi.fn();
+      vi.stubGlobal("fetch", fetchSpy);
+
+      await onDarwin(async () => {
+        await seedCache();
+        const { readCachedProvider } = await import("../../src/cache.js");
+        const { providerPresence } =
+          await import("../../src/lib/source-attempts.js");
+        const { fetchQuota } = await import("../../src/providers/cursor.js");
+        const result = await fetchQuota({
+          allowKeychainPrompt: true,
+          refreshCredentials: false,
+        });
+
+        expect(result.state.status).toBe("auth_required");
+        expect(result.windows).toEqual([]);
+        expect(result.attempts).toContainEqual({
+          source: "cli-keychain",
+          status: "skipped",
+          error: "grok_build_sign_in",
+        });
+        // Positive evidence of absence: the default report folds it away.
+        expect(providerPresence(result)).toBe("absent");
+        // The Grok account's token is neither read nor sent to Cursor...
+        expect(calls.some((call) => call[0] === "security")).toBe(false);
+        expect(fetchSpy).not.toHaveBeenCalled();
+        // ...and an earlier Cursor snapshot is not served as a stale row.
+        expect(readCachedProvider("cursor")).toBeUndefined();
+      });
+    },
+  );
+
+  it("keeps reading a Cursor CLI sign-in from another identity provider", async () => {
+    writeGrokBuildCliConfig({ authId: "auth0|user_stand-in" });
+    mockProcess({ keychainToken: CLI_TOKEN });
+    const { bearers } = mockUsageApi();
+
+    await onDarwin(async () => {
+      const { fetchQuota } = await import("../../src/providers/cursor.js");
+      const result = await fetchQuota({
+        allowKeychainPrompt: true,
+        refreshCredentials: false,
+      });
+
+      expect(result.state.status).toBe("fresh");
+      expect(result.attempts).toContainEqual({
+        source: "cli-keychain",
+        status: "success",
+      });
+      expect(bearers.length).toBeGreaterThan(0);
     });
   });
 
