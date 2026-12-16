@@ -30,7 +30,13 @@ import {
 } from "./common.js";
 import { traceInput } from "../lib/input-trace.js";
 
-export const MINIMAX_QUOTA_PATH = "/v1/token_plan/remains";
+/** The endpoint MiniMax documents for M Plan and Token Plan API keys. */
+export const MINIMAX_QUOTA_PATH = "/backend/account/token_plan/remains_percent";
+/**
+ * The older endpoint the official CLI still calls. MiniMax documents the
+ * newer one for API keys only, so a CLI OAuth login stays here.
+ */
+export const MINIMAX_OAUTH_QUOTA_PATH = "/v1/token_plan/remains";
 export const MINIMAX_BALANCE_PATH = "/account/query_balance";
 export const MINIMAX_GLOBAL_BASE_URL = "https://api.minimax.io";
 export const MINIMAX_CHINA_BASE_URL = "https://api.minimaxi.com";
@@ -49,6 +55,7 @@ export type MiniMaxCredentialResolution =
       source: string;
       path?: string;
       baseUrl: string;
+      oauth?: true;
     }
   | {
       status: "missing" | "invalid" | "error";
@@ -136,6 +143,7 @@ export function extractMiniMaxCliCredentials(
       source: MINIMAX_CLI_SOURCE,
       path,
       baseUrl,
+      oauth: true,
     });
   }
   if (apiKey) {
@@ -273,6 +281,7 @@ async function fetchQuotaWithDependencies(
       const payload = await requestMiniMax(
         resolution.key,
         resolution.baseUrl,
+        resolution.oauth === true,
         dependencies.fetch,
         dependencies.deadlineMs,
       );
@@ -499,6 +508,15 @@ function normalizeModelRemain(raw: unknown): QuotaWindow[] {
   );
 }
 
+/**
+ * The plan endpoint's documented window lengths. Its documented response has
+ * no start times, so these stand in when a percent-pair row omits them.
+ */
+const PLAN_WINDOW_SECONDS = {
+  current_interval: 18_000,
+  current_weekly: 604_800,
+} as const;
+
 function normalizeModelWindow(
   row: Record<string, unknown>,
   modelId: string,
@@ -507,9 +525,8 @@ function normalizeModelWindow(
 ): QuotaWindow | undefined {
   const status = numberValue(row[`${prefix}_status`]);
   const total = numberValue(row[`${prefix}_total_count`]);
-  const reported =
-    numberValue(row[`${prefix}_usage_count`]) ??
-    numberValue(row[`${prefix}_used_count`]);
+  const reported = numberValue(row[`${prefix}_usage_count`]);
+  const used = numberValue(row[`${prefix}_used_count`]);
   if (isNoAllocationModelWindow(row, prefix)) return undefined;
 
   const startKey =
@@ -536,13 +553,16 @@ function normalizeModelWindow(
   const windowSeconds =
     startsAt && resetsAt
       ? (Date.parse(resetsAt) - Date.parse(startsAt)) / 1000
-      : undefined;
+      : Object.hasOwn(row, `${prefix}_used_percent`)
+        ? PLAN_WINDOW_SECONDS[prefix]
+        : undefined;
   const explicit = numberValue(row[`${prefix}_remaining_percent`]);
   const percentRemaining =
     explicit !== undefined
       ? clampPercent(explicit)
       : (remainingFromPercentPair(row, prefix) ??
-        remainingFromCounts(reported, total));
+        remainingFromCounts(reported, total) ??
+        remainingFromUsedCount(used, total));
   const identity = miniMaxWindowIdentity(prefix, windowSeconds);
   const remaining = percentRemaining ?? (status === 2 ? 0 : undefined);
   return {
@@ -581,14 +601,18 @@ function isNoAllocationModelRemain(raw: unknown): boolean {
   );
 }
 
+/**
+ * Status 3 is the vendor's "no limit": the plan has no such window (Scale has
+ * no 5-hour one), or the older endpoint lists a model outside the plan. Its
+ * placeholder percentages are not a quota. A positive total is still a limit.
+ */
 function isNoAllocationModelWindow(
   row: Record<string, unknown>,
   prefix: "current_interval" | "current_weekly",
 ): boolean {
   return (
     numberValue(row[`${prefix}_status`]) === 3 &&
-    numberValue(row[`${prefix}_total_count`]) === 0 &&
-    numberValue(row[`${prefix}_usage_count`]) === 0
+    !((numberValue(row[`${prefix}_total_count`]) ?? 0) > 0)
   );
 }
 
@@ -631,10 +655,18 @@ function remainingFromCounts(
   return clampPercent((reported / total) * 100);
 }
 
+/** `used_count` is what was spent, unlike the legacy `usage_count` above. */
+function remainingFromUsedCount(
+  used: number | undefined,
+  total: number | undefined,
+): number | undefined {
+  if (used === undefined || total === undefined || used < 0) return undefined;
+  return remainingFromCounts(total - used, total);
+}
+
 /**
- * The console's `remains_percent` payload reports the same window as a
- * `total_percent` and `used_percent` pair ("100%", "19%") with `-1` counts and
- * no `remaining_percent`. The remaining percentage is then the difference
+ * The plan endpoint reports a window as a `total_percent` and `used_percent`
+ * pair ("100%", "19%") with `-1` counts and no `remaining_percent`. The remaining percentage is then the difference
  * between two vendor-reported percentages, never a share inferred from counts.
  */
 function remainingFromPercentPair(
@@ -651,10 +683,7 @@ function remainingFromPercentPair(
 function percentValue(value: unknown): number | undefined {
   if (typeof value === "string") {
     const text = value.trim();
-    if (text.endsWith("%")) {
-      const numeric = Number(text.slice(0, -1).trim());
-      return Number.isFinite(numeric) ? numeric : undefined;
-    }
+    if (text.endsWith("%")) return numberValue(text.slice(0, -1));
   }
   return numberValue(value);
 }
@@ -662,11 +691,16 @@ function percentValue(value: unknown): number | undefined {
 async function requestMiniMax(
   key: string,
   baseUrl: string,
+  oauth: boolean,
   fetchImplementation: typeof globalThis.fetch,
   deadlineMs: number,
 ): Promise<unknown> {
-  const apiKey = key.startsWith("sk-api-");
-  const url = `${baseUrl}${apiKey ? MINIMAX_BALANCE_PATH : MINIMAX_QUOTA_PATH}`;
+  const path = oauth
+    ? MINIMAX_OAUTH_QUOTA_PATH
+    : key.startsWith("sk-api-")
+      ? MINIMAX_BALANCE_PATH
+      : MINIMAX_QUOTA_PATH;
+  const url = `${baseUrl}${path}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), deadlineMs);
   let response: Response | undefined;
@@ -727,7 +761,9 @@ function rejectMiniMaxApplicationError(payload: unknown): void {
   const baseResp = objectValue(payload)?.base_resp;
   const statusCode = numberValue(objectValue(baseResp)?.status_code);
   if (statusCode === undefined || statusCode === 0) return;
-  if (statusCode === 1004 || statusCode === 2049) {
+  // 1016 (invalid key) and 1003 (key not allowed) are the plan endpoint's own
+  // codes; 1004 and 2049 come from the older endpoints.
+  if ([1003, 1004, 1016, 2049].includes(statusCode)) {
     throw new MiniMaxFailure("provider_auth_rejected", {
       status: "auth_required",
       definitiveAuth: true,
