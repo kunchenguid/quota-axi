@@ -604,16 +604,13 @@ function isNoAllocationModelRemain(raw: unknown): boolean {
 /**
  * Status 3 is the vendor's "no limit": the plan has no such window (Scale has
  * no 5-hour one), or the older endpoint lists a model outside the plan. Its
- * placeholder percentages are not a quota. A positive total is still a limit.
+ * percentages and counts are placeholders, not a quota, whatever they say.
  */
 function isNoAllocationModelWindow(
   row: Record<string, unknown>,
   prefix: "current_interval" | "current_weekly",
 ): boolean {
-  return (
-    numberValue(row[`${prefix}_status`]) === 3 &&
-    !((numberValue(row[`${prefix}_total_count`]) ?? 0) > 0)
-  );
+  return numberValue(row[`${prefix}_status`]) === 3;
 }
 
 function miniMaxWindowIdentity(
@@ -666,8 +663,9 @@ function remainingFromUsedCount(
 
 /**
  * The plan endpoint reports a window as a `total_percent` and `used_percent`
- * pair ("100%", "19%") with `-1` counts and no `remaining_percent`. The remaining percentage is then the difference
- * between two vendor-reported percentages, never a share inferred from counts.
+ * pair ("100%", "19%") with `-1` or absent counts and no `remaining_percent`.
+ * The remaining percentage is then the difference between two vendor-reported
+ * percentages, never a share inferred from counts.
  */
 function remainingFromPercentPair(
   row: Record<string, unknown>,

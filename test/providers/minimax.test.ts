@@ -463,6 +463,27 @@ describe("MiniMax provider", () => {
     ]);
   });
 
+  it("omits a no-limit window even when it carries a positive total count", () => {
+    const { windows } = normalizeMiniMaxPayload({
+      model_remains: [
+        {
+          model_name: "general",
+          current_interval_total_count: 100,
+          current_interval_used_percent: "0%",
+          current_interval_total_percent: "100%",
+          current_interval_status: 3,
+          current_weekly_used_percent: "19%",
+          current_weekly_total_percent: "100%",
+          current_weekly_status: 1,
+          weekly_end_time: 1797274352477,
+        },
+      ],
+    });
+    expect(windows).toEqual([
+      expect.objectContaining({ id: "model:general:7d", percentRemaining: 81 }),
+    ]);
+  });
+
   it("reads the plan endpoint's total and used percent pair for a plan-wide row", () => {
     expect(
       normalizeMiniMaxPayload({
