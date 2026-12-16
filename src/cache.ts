@@ -304,7 +304,7 @@ type CachedProvider = {
  * `authStatus` or superseded sources forward as if they were current.
  */
 type ReuseStamp = {
-  /** {@link reuseContextId} of the process that took the reading. */
+  /** {@link providerReuseContext} for the reading. */
   context: string;
   /** The local files the reading was derived from, and their state then. */
   inputs: string[];
@@ -348,6 +348,16 @@ export function stampReadingInputs(
   (provider as TracedQuota)[READING_INPUTS] = inputs;
 }
 
+/** Older Cursor readings can include Grok Build even when the CLI config is unchanged. */
+function providerReuseContext(
+  provider: ProviderId,
+  context = reuseContextId(),
+): string {
+  return provider === "cursor"
+    ? createHash("sha256").update(`cursor-v2:${context}`).digest("hex")
+    : context;
+}
+
 /**
  * The last successful reading of `provider`, when it was taken by a process
  * making the same credential selection as this one, no local file it was
@@ -359,7 +369,7 @@ export function readReusableProviders(
   provider: ProviderId,
   maxAgeSeconds: number,
   now: number = Date.now(),
-  contextId: string = reuseContextId(),
+  contextId: string = providerReuseContext(provider),
 ): ProviderQuota[] | undefined {
   if (!(maxAgeSeconds > 0) || excludeFromFreshReuse(provider)) return undefined;
   const records = readCacheProviders().filter(
@@ -742,9 +752,10 @@ function reuseStampsFor(
     )
       continue;
     context ??= reuseContextId();
+    const providerContext = providerReuseContext(id, context);
     lanes.forEach((provider, lane) => {
       stamps.set(provider, {
-        context: context as string,
+        context: providerContext,
         inputs: inputs.paths,
         inputsDigest: inputs.digest,
         readingAt,
