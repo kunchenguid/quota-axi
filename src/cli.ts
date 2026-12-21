@@ -2,6 +2,7 @@ import { runAxiCli } from "axi-sdk-js";
 import {
   authCommand,
   modelsCommand,
+  providersCommand,
   quotaCommand,
   type QuotaContext,
 } from "./commands.js";
@@ -11,11 +12,12 @@ import { VERSION } from "./version.js";
 export const DESCRIPTION =
   "Report local agent-provider quota windows and model quota evidence.";
 
-export const TOP_HELP = `usage: quota-axi [quota|auth|models] [flags]
-commands[3]:
-  (none)=quota, auth, models
+export const TOP_HELP = `usage: quota-axi [quota|auth|models|providers] [flags]
+commands[4]:
+  (none)=quota, auth, models, providers
 output:
   Default TOON reports local quota evidence. Providers that are not set up are omitted and counted in one help line; --full and an explicit --provider list them. --json keeps every provider and sets notSetUp true on the absent ones. models is a deterministic data join; --sort runway is explicit opt-in ordering. --tui renders a live human terminal report instead (r refreshes, q quits); providers that are not set up fold into one line that a or --all expands.
+  providers [--json] lists all supported provider IDs in declaration order without reading credentials or quota.
   Repeated --provider flags accumulate in first-seen order: --provider zai --provider codex equals --provider zai,codex.
   --tui palette: --theme light|dark|system, else QUOTA_AXI_THEME, else dark. system follows OS appearance on each refresh; unavailable or unknown settings fall back to dark.
 notes:
@@ -44,10 +46,18 @@ examples:
   quota-axi --no-credential-refresh
   quota-axi --json --max-age 90s
   quota-axi --tui --no-credential-refresh
+  quota-axi providers --json
   quota-axi auth
   quota-axi models --intelligence high
   quota-axi models --sort runway
 `;
+
+const commands = {
+  quota: quotaCommand,
+  auth: authCommand,
+  models: modelsCommand,
+  providers: providersCommand,
+};
 
 type MainOptions = {
   argv?: string[];
@@ -65,19 +75,13 @@ export async function main(options: MainOptions = {}): Promise<void> {
     version: VERSION,
     topLevelHelp: TOP_HELP,
     ...(options.stdout ? { stdout: options.stdout } : {}),
-    commands: {
-      quota: quotaCommand,
-      auth: authCommand,
-      models: modelsCommand,
-    },
+    commands,
     // `quota` is the implicit default command, so the bare-invocation home view
     // is never reached (see normalizeArgv); wiring it keeps the SDK contract.
     home: quotaCommand,
     resolveContext: () => ({ binPath }),
     getCommandHelp: (command) =>
-      command === "quota" || command === "auth" || command === "models"
-        ? TOP_HELP
-        : undefined,
+      Object.hasOwn(commands, command) ? TOP_HELP : undefined,
   });
 }
 
@@ -110,12 +114,7 @@ export function normalizeArgv(raw: string[]): string[] {
   if (raw.length === 1 && isTopLevelFlag(first)) {
     return raw;
   }
-  if (
-    first === "quota" ||
-    first === "auth" ||
-    first === "models" ||
-    first === "update"
-  ) {
+  if (Object.hasOwn(commands, first) || first === "update") {
     return raw;
   }
   if (first.startsWith("-")) {
@@ -154,12 +153,7 @@ function findCommand(raw: string[]): number {
       index++;
       continue;
     }
-    if (
-      arg === "quota" ||
-      arg === "auth" ||
-      arg === "models" ||
-      arg === "update"
-    ) {
+    if (Object.hasOwn(commands, arg) || arg === "update") {
       return index;
     }
   }

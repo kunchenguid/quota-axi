@@ -321,7 +321,7 @@ It is generated from `src/skill.ts` as a minimal stub: discovery frontmatter, wh
 - **Host network policy** - Claude, Codex, Copilot, Cursor, Grok, Z.AI, Command Code, MiniMax, DeepSeek, OpenRouter, ElevenLabs, Devin, Muse, and remote Magpie gateway outbound HTTP calls honor standard `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` environment variables (including lowercase forms). This only follows the user's configured egress path; quota-axi does not expose a proxy service or print proxy URLs. New remote fetches go through `src/lib/http.ts` rather than global `fetch`. The proxy path pairs the installed `undici` build's `ProxyAgent` with that same build's `fetch`, because Node's global fetch only accepts a dispatcher from the undici build Node bundles.
 - **Opt-in secure-store access** - macOS Claude, Cursor CLI, Copilot CLI, and Muse Keychain value reads, plus Windows Copilot Credential Manager reads, are skipped on plain calls until `--allow-keychain-prompt` succeeds once for that source, then future quota calls reuse the corresponding grant.
 - **Delegated refresh, never minted** - when the same stored access token is expired, carries a refresh token, and is definitively rejected, quota-axi may run that vendor CLI's own smallest non-interactive refresh command and re-read the store the CLI rewrote. quota-axi never performs a refresh-token exchange itself. See [Delegated credential refresh](#delegated-credential-refresh).
-- **Partial success is success** - one provider can fail while another returns fresh or stale data, and the process still exits 0. Exit code 1 means every provider failed and the report is still rendered. Exit code 2 is a usage error (`VALIDATION_ERROR`). `quota` is the implicit default command: a bare call or a flag-first call is read as `quota`, while `auth`, `update`, a single-token `--help`, and a version flag stay with the SDK. Slow-path routing, help, exit framing, and `update` come from `axi-sdk-js` `runAxiCli`; machine TOON/JSON stays in `src/render.ts` and command bodies in `src/commands.ts`. A bare `-v`/`-V`/`--version` is answered by `axi-sdk-js/fast-path` plus the leaf `src/version.ts` (node builtins only), which imports the CLI only on the slow path so the provider graph never loads. Keep `src/version.ts` leaf-clean.
+- **Partial success is success** - one provider can fail while another returns fresh or stale data, and the process still exits 0. Exit code 1 means every provider failed and the report is still rendered. Exit code 2 is a usage error (`VALIDATION_ERROR`). `quota` is the implicit default command: a bare call or a flag-first call is read as `quota`, while `auth`, `models`, `providers`, `update`, a single-token `--help`, and a version flag stay with the SDK. Slow-path routing, help, exit framing, and `update` come from `axi-sdk-js` `runAxiCli`; machine TOON/JSON stays in `src/render.ts` and command bodies in `src/commands.ts`. A bare `-v`/`-V`/`--version` is answered by `axi-sdk-js/fast-path` plus the leaf `src/version.ts` (node builtins only), which imports the CLI only on the slow path so the provider graph never loads. Keep `src/version.ts` leaf-clean.
 - **No token equivalence** - quota-axi does not claim that one provider percentage equals another provider percentage.
 
 ## CLI Reference
@@ -329,17 +329,23 @@ It is generated from `src/skill.ts` as a minimal stub: discovery frontmatter, wh
 | Command          | Description                                          |
 | ---------------- | ---------------------------------------------------- |
 | `quota-axi`      | Report supported local quota windows                 |
+| `providers`      | List supported provider IDs in declaration order     |
 | `auth`           | Report local auth-source availability, no values     |
 | `models`         | Join curated model buckets with local quota evidence |
 | `update`         | Upgrade quota-axi to the latest published version    |
 | `update --check` | Report current vs. latest without installing         |
+
+Use `quota-axi providers --json` to build a `--provider` list from the installed version.
+The `providers` array contains every supported ID in declaration order, including providers that are not set up.
+This command reads no credentials, quota, or cache. It accepts only `--json`, on either side of `providers`, and defaults to TOON.
+If you filter out every ID, skip the quota call. Passing `--provider=` alone selects all providers.
 
 ### Flags
 
 | Flag                                                                                                                                                         | Description                                                                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
 | `--provider claude,codex,cursor,copilot,grok,kimi,zai,agy,alibaba,opencode-go,commandcode,minimax,mimo,deepseek,openrouter,elevenlabs,devin,muse,higgsfield` | Scope providers; repeat to union in first-seen order (`--provider zai --provider codex` equals `--provider zai,codex`) |
-| `--json`                                                                                                                                                     | Emit normalized JSON instead of TOON for quota, auth, or models                                                        |
+| `--json`                                                                                                                                                     | Emit JSON instead of TOON for quota, auth, models, or providers                                                        |
 | `--full`                                                                                                                                                     | Include audit and derivation details                                                                                   |
 | `--tui`                                                                                                                                                      | Render the live human terminal report instead of TOON (quota only)                                                     |
 | `--refresh 30s\|5m\|1h`                                                                                                                                      | Live `--tui` refresh interval, default 5m (30s-24h)                                                                    |
