@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.75](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.74...quota-axi-v0.1.75) (2026-12-21)
+
+
+### Features
+
+* **cli:** add provider ID listing command ([#437](https://github.com/kunchenguid/quota-axi/issues/437)) ([8b5cbac](https://github.com/kunchenguid/quota-axi/commit/8b5cbacbf087a2c5d0ae79558ced91de39089cac))
+
 ## [0.1.74](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.73...quota-axi-v0.1.74) (2026-12-11)
 
 
