@@ -546,13 +546,16 @@ describe("Magpie subscription quota", () => {
         .end(JSON.stringify({ object: "list", data }));
     });
     let proxyConnections = 0;
-    const proxy = createServer((_request, response) =>
-      response.writeHead(403).end(),
-    );
-    proxy.on("connection", () => proxyConnections++);
-    proxy.on("connect", (_request, client) =>
-      client.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n"),
-    );
+    // Count proxy traffic only (a CONNECT tunnel or an absolute-URI request),
+    // not any TCP connection: other local processes can probe an ephemeral port.
+    const proxy = createServer((request, response) => {
+      if (/^https?:/i.test(request.url ?? "")) proxyConnections++;
+      response.writeHead(403).end();
+    });
+    proxy.on("connect", (_request, client) => {
+      proxyConnections++;
+      client.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
+    });
     async function start(server: Server) {
       server.listen(0, "127.0.0.1");
       await once(server, "listening");
