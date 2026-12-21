@@ -329,17 +329,23 @@ It is generated from `src/skill.ts` as a minimal stub: discovery frontmatter, wh
 | Command          | Description                                          |
 | ---------------- | ---------------------------------------------------- |
 | `quota-axi`      | Report supported local quota windows                 |
+| `providers`      | List supported provider IDs in declaration order     |
 | `auth`           | Report local auth-source availability, no values     |
 | `models`         | Join curated model buckets with local quota evidence |
 | `update`         | Upgrade quota-axi to the latest published version    |
 | `update --check` | Report current vs. latest without installing         |
+
+Use `quota-axi providers --json` to build a `--provider` list from the installed version.
+The `providers` array contains every supported ID in declaration order, including providers that are not set up.
+This command reads no credentials, quota, or cache. It accepts only `--json` and defaults to TOON.
+If you filter out every ID, skip the quota call. Passing `--provider=` alone selects all providers.
 
 ### Flags
 
 | Flag                                                                                                                                                         | Description                                                                                                            |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
 | `--provider claude,codex,cursor,copilot,grok,kimi,zai,agy,alibaba,opencode-go,commandcode,minimax,mimo,deepseek,openrouter,elevenlabs,devin,muse,higgsfield` | Scope providers; repeat to union in first-seen order (`--provider zai --provider codex` equals `--provider zai,codex`) |
-| `--json`                                                                                                                                                     | Emit normalized JSON instead of TOON for quota, auth, or models                                                        |
+| `--json`                                                                                                                                                     | Emit JSON instead of TOON for quota, auth, models, or providers                                                        |
 | `--full`                                                                                                                                                     | Include audit and derivation details                                                                                   |
 | `--tui`                                                                                                                                                      | Render the live human terminal report instead of TOON (quota only)                                                     |
 | `--refresh 30s\|5m\|1h`                                                                                                                                      | Live `--tui` refresh interval, default 5m (30s-24h)                                                                    |
