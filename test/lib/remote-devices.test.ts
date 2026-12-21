@@ -207,6 +207,8 @@ describe("readRemoteDevices", () => {
     const errors = [
       "'env' is not recognized as an internal or external command,\r\noperable program or batch file.",
       "env : The term 'env' is not recognized as the name of a cmdlet, function, script file, or operable program.",
+      "env: The term 'env' is not recognized as a name of a cmdlet, function, script file, or executable program.",
+      "\u001b[31;1menv: \u001b[31;1mThe term 'env' is not recognized as a name of a cmdlet, function, script file, or executable program.\u001b[0m",
     ];
     for (const stderr of errors) {
       const results = await readRemoteDevices(

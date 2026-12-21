@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { stripVTControlCharacters } from "node:util";
 import { terminateChild } from "./process.js";
 import type { RemoteConfig, RemoteEntry } from "./user-config.js";
 import {
@@ -76,8 +77,9 @@ export function remotesEnabled(
  * JSON crosses ssh: no credential, token, or auth file is copied or requested,
  * and the command run is fixed, never taken from the config. A remote that is
  * offline, slow, refuses, or answers with something that is not quota JSON
- * becomes one `offline` result with a short reason; it never throws and never
- * delays the others past `REMOTE_TOTAL_TIMEOUT_MS`.
+ * becomes one `offline` result with a short reason, and one whose shell is
+ * recognized as unable to run `env` becomes one `unsupported` result. A read
+ * never throws and never delays the others past `REMOTE_TOTAL_TIMEOUT_MS`.
  */
 export async function readRemoteDevices(
   config: RemoteConfig,
@@ -141,14 +143,14 @@ async function readRemote(
       detail ? `ssh: ${detail.replace(/^ssh: /, "")}` : "ssh connection failed",
     );
   }
+  const shellError = stripVTControlCharacters(outcome.stderr);
   if (
     outcome.exitCode !== 0 &&
-    outcome.exitCode !== 255 &&
     (/^\s*'env' is not recognized as an internal or external command/i.test(
-      outcome.stderr,
+      shellError,
     ) ||
-      /^\s*env\s*:\s*The term 'env' is not recognized as the name of a cmdlet/i.test(
-        outcome.stderr,
+      /^\s*env\s*:\s*The term 'env' is not recognized as (?:the|a) name of a cmdlet/i.test(
+        shellError,
       ))
   ) {
     return {
