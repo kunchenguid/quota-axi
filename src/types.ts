@@ -435,8 +435,8 @@ export type ProviderQuota = {
 /** One device in a multi-device report: the local machine or a configured remote. */
 export type DeviceReport = {
   device: string;
-  status: "ok" | "offline";
-  /** Why an offline device gave no reading. Never a credential or raw response. */
+  status: "ok" | "offline" | "unsupported";
+  /** Why a device gave no reading. Never a credential or raw response. */
   error?: string;
 };
 

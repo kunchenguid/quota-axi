@@ -57,7 +57,7 @@ export type SshRunner = (invocation: SshInvocation) => Promise<SshOutcome>;
 
 export type RemoteResult =
   | { device: string; status: "ok"; providers: ProviderQuota[]; help: string[] }
-  | { device: string; status: "offline"; error: string };
+  | { device: string; status: "offline" | "unsupported"; error: string };
 
 /**
  * Whether this process should read remotes: some are configured or listed
@@ -140,6 +140,22 @@ async function readRemote(
       remote.label,
       detail ? `ssh: ${detail.replace(/^ssh: /, "")}` : "ssh connection failed",
     );
+  }
+  if (
+    outcome.exitCode !== 0 &&
+    outcome.exitCode !== 255 &&
+    (/^\s*'env' is not recognized as an internal or external command/i.test(
+      outcome.stderr,
+    ) ||
+      /^\s*env\s*:\s*The term 'env' is not recognized as the name of a cmdlet/i.test(
+        outcome.stderr,
+      ))
+  ) {
+    return {
+      device: remote.label,
+      status: "unsupported",
+      error: "remote shell cannot run env; a POSIX shell and env are required",
+    };
   }
   if (outcome.exitCode === 127) {
     return offline(
@@ -448,10 +464,10 @@ export function mergeDeviceReadings(
   }));
   const help = [...(local.help ?? [])];
   for (const result of remotes) {
-    if (result.status === "offline") {
+    if (result.status !== "ok") {
       devices.push({
         device: result.device,
-        status: "offline",
+        status: result.status,
         error: result.error,
       });
       continue;

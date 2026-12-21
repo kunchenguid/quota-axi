@@ -789,7 +789,7 @@ function providerColumns(provider: ProviderQuota) {
  */
 function offlineDeviceRows(response: QuotaAxiResponse): AttentionRow[] {
   return (response.devices ?? [])
-    .filter((device) => device.status === "offline")
+    .filter((device) => device.status !== "ok")
     .map((device) => ({
       provider: "device",
       device: device.device,
@@ -797,7 +797,10 @@ function offlineDeviceRows(response: QuotaAxiResponse): AttentionRow[] {
         ? { accountKey: "default" }
         : {}),
       scope: "all",
-      kind: "device_offline",
+      kind:
+        device.status === "unsupported"
+          ? "device_unsupported"
+          : "device_offline",
       detail: device.error ?? UNKNOWN,
       remedy: NONE,
     }));

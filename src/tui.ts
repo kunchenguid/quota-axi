@@ -262,7 +262,7 @@ export function renderQuotaTui(
   const { live, stale, attention, absent } = tiers;
   const carded = [...live, ...stale, ...attention];
   const offlineDevices = (response.devices ?? []).filter(
-    (device) => device.status === "offline",
+    (device) => device.status !== "ok",
   );
   const labelOf = (provider: ProviderQuota): string | undefined =>
     labels.get(provider);
@@ -797,7 +797,7 @@ function buildOfflineDeviceCard(device: DeviceReport): Card {
         text: ` ○ ${device.device} `,
         style: "dimBold",
       },
-      "device offline",
+      device.status === "unsupported" ? "device unsupported" : "device offline",
       border,
     ),
     interior([], border),

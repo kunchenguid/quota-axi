@@ -15,6 +15,7 @@ import {
   type SshRunner,
 } from "../../src/lib/remote-devices.js";
 import { annotateQuotaAdvice } from "../../src/advice.js";
+import { renderQuotaToon } from "../../src/render.js";
 import { renderQuotaTui } from "../../src/tui.js";
 import type { RemoteConfig } from "../../src/lib/user-config.js";
 import type { ProviderQuota, QuotaAxiResponse } from "../../src/types.js";
@@ -200,6 +201,54 @@ describe("readRemoteDevices", () => {
       throws: "ssh failed: kaboom",
       bad: "invalid_config: missing label",
     });
+  });
+
+  it("reports a recognized Windows shell rejection as unsupported, not offline", async () => {
+    const errors = [
+      "'env' is not recognized as an internal or external command,\r\noperable program or batch file.",
+      "env : The term 'env' is not recognized as the name of a cmdlet, function, script file, or operable program.",
+    ];
+    for (const stderr of errors) {
+      const results = await readRemoteDevices(
+        { ...CONFIG, remotes: [CONFIG.remotes[0]] },
+        REQUEST,
+        async () => ({ stdout: "", stderr, exitCode: 1, timedOut: false }),
+      );
+      expect(results[0]).toEqual({
+        device: "Desktop",
+        status: "unsupported",
+        error:
+          "remote shell cannot run env; a POSIX shell and env are required",
+      });
+      const merged = mergeDeviceReadings(
+        {
+          generatedAt: "2026-12-05T00:00:00.000Z",
+          schemaVersion: 5,
+          providers: [],
+        },
+        "Laptop",
+        results,
+      );
+      expect(merged.schemaVersion).toBe(7);
+      expect(merged.devices?.[1].status).toBe("unsupported");
+      expect(renderQuotaToon(merged, "quota-axi", false)).toContain(
+        "device_unsupported",
+      );
+      expect(renderQuotaTui(merged, { columns: 80 })).toContain(
+        "device unsupported",
+      );
+    }
+    const failure = await readRemoteDevices(
+      { ...CONFIG, remotes: [CONFIG.remotes[0]] },
+      REQUEST,
+      async () => ({
+        stdout: "",
+        stderr: "ssh: connection refused",
+        exitCode: 255,
+        timedOut: false,
+      }),
+    );
+    expect(failure[0].status).toBe("offline");
   });
 
   it("accepts a parseable report even when the remote exits non-zero", async () => {
@@ -436,7 +485,7 @@ describe("remotesEnabled", () => {
   });
 });
 
-describe("runSsh", () => {
+describe.skipIf(process.platform === "win32")("runSsh", () => {
   function fakeSsh(script: string): string {
     const directory = mkdtempSync(join(tmpdir(), "quota-axi-fake-ssh-"));
     temporaryDirectories.push(directory);

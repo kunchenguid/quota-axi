@@ -153,7 +153,7 @@ const REMOTES = {
   ],
 };
 
-describe("multi-device report", () => {
+describe.skipIf(process.platform === "win32")("multi-device report", () => {
   it("stays local-only, with no device field and no ssh, when no remotes are configured", () => {
     const cli = builtCli();
     const toon = cli.run([]);
