@@ -347,7 +347,8 @@ function elevenLabsSemantics(
  * subscription-credit grant reconciles with the reported balance (that grant
  * plus the on-page entries newer than it), so it bounds `included_credits`
  * rather than `all_models`. With no vendor reset, pace stays unknown; runway
- * reads `exhausted_now` at zero balance and `unknown` otherwise, naming
+ * reads `exhausted_now` at zero balance, `through_reset` with early confidence
+ * at an untouched 100% zero-use balance, and `unknown` otherwise, naming
  * `credits` in `unmeasurableWindowIds`.
  */
 function higgsfieldSemantics(
@@ -356,7 +357,7 @@ function higgsfieldSemantics(
 ): QuotaSemantics {
   const credits = windows.filter(({ id }) => id === "credits");
   const description =
-    "Higgsfield's credits window is the subscription plan's included generation-credit allowance, bounding the included_credits scope only and never a model lane, and it publishes only when the first transactions page's sole positive-credit Subscription Credits grant reconciles with the reported balance (that grant plus the on-page entries newer than it), so a zeroed published window means zero balance; with no vendor reset, pace stays unknown, and runway reads exhausted_now at zero balance and unknown otherwise, naming credits in unmeasurableWindowIds.";
+    "Higgsfield's credits window is the subscription plan's included generation-credit allowance, bounding the included_credits scope only and never a model lane, and it publishes only when the first transactions page's sole positive-credit Subscription Credits grant reconciles with the reported balance (that grant plus the on-page entries newer than it), so a zeroed published window means zero balance; with no vendor reset, pace stays unknown, and runway reads exhausted_now at zero balance, through_reset with early confidence at an untouched 100% zero-use balance, and unknown otherwise, naming credits in unmeasurableWindowIds.";
   return knownSemantics(
     credits.length > 0
       ? [availability("included_credits", credits, generatedAt)]

@@ -663,7 +663,7 @@ describe("computeEffectiveRunway", () => {
     });
   });
 
-  it("keeps a scope whose windows report no reset unknown", () => {
+  it("reports through_reset early when every bound is an untriggered zero-use window", () => {
     const fiveHour = window({
       id: "five_hour",
       kind: "session",
@@ -681,8 +681,89 @@ describe("computeEffectiveRunway", () => {
     sevenDay.pace = computeWindowPace(sevenDay, GENERATED_AT);
 
     expect(computeEffectiveRunway([fiveHour, sevenDay], GENERATED_AT)).toEqual({
+      status: "through_reset",
+      projectionConfidence: "early",
+    });
+  });
+
+  it("fails closed when a missing resetsAt pairs with nonzero or unknown usage", () => {
+    const partiallyUsed = window({
+      id: "five_hour",
+      kind: "session",
+      percentUsed: 5,
+      percentRemaining: 95,
+      windowSeconds: FIVE_HOURS_SECONDS,
+    });
+    partiallyUsed.pace = computeWindowPace(partiallyUsed, GENERATED_AT);
+    expect(computeEffectiveRunway([partiallyUsed], GENERATED_AT)).toEqual({
       status: "unknown",
-      unmeasurableWindowIds: ["five_hour", "seven_day"],
+      unmeasurableWindowIds: ["five_hour"],
+    });
+
+    const unknownUsage = window({
+      id: "five_hour",
+      kind: "session",
+      windowSeconds: FIVE_HOURS_SECONDS,
+    });
+    unknownUsage.pace = computeWindowPace(unknownUsage, GENERATED_AT);
+    expect(computeEffectiveRunway([unknownUsage], GENERATED_AT)).toEqual({
+      status: "unknown",
+      unmeasurableWindowIds: ["five_hour"],
+    });
+  });
+
+  it("names only the unmeasurable window when untriggered and used windows both lack resetsAt", () => {
+    const untriggered = window({
+      id: "five_hour",
+      kind: "session",
+      percentUsed: 0,
+      percentRemaining: 100,
+      windowSeconds: FIVE_HOURS_SECONDS,
+    });
+    untriggered.pace = computeWindowPace(untriggered, GENERATED_AT);
+    const partiallyUsed = window({
+      id: "weekly",
+      percentUsed: 5,
+      percentRemaining: 95,
+      windowSeconds: WEEK_SECONDS,
+    });
+    partiallyUsed.pace = computeWindowPace(partiallyUsed, GENERATED_AT);
+
+    expect(
+      computeEffectiveRunway([untriggered, partiallyUsed], GENERATED_AT),
+    ).toEqual({
+      status: "unknown",
+      unmeasurableWindowIds: ["weekly"],
+    });
+  });
+
+  it("fails closed for malformed resetsAt and mixed untriggered plus malformed windows", () => {
+    const untriggered = window({
+      id: "five_hour",
+      kind: "session",
+      percentUsed: 0,
+      percentRemaining: 100,
+      windowSeconds: FIVE_HOURS_SECONDS,
+    });
+    untriggered.pace = computeWindowPace(untriggered, GENERATED_AT);
+    const malformed = window({
+      id: "claude_gpt_weekly",
+      percentUsed: 0,
+      percentRemaining: 100,
+      windowSeconds: WEEK_SECONDS,
+      resetsAt: "not-a-date",
+    });
+    malformed.pace = computeWindowPace(malformed, GENERATED_AT);
+
+    expect(computeEffectiveRunway([malformed], GENERATED_AT)).toEqual({
+      status: "unknown",
+      unmeasurableWindowIds: ["claude_gpt_weekly"],
+    });
+    expect(
+      computeEffectiveRunway([untriggered, malformed], GENERATED_AT),
+    ).toEqual({
+      status: "unknown",
+      unmeasurableWindowIds: ["claude_gpt_weekly"],
     });
   });
 
@@ -1036,7 +1117,7 @@ describe("summarizeEffectiveSelection", () => {
     });
   });
 
-  it("publishes no scalar when every bound is not yet triggered", () => {
+  it("publishes spendPriority 1 when every bound is a not-yet-triggered zero-use window", () => {
     const fiveHour = window({
       id: "five_hour",
       kind: "session",
@@ -1044,6 +1125,7 @@ describe("summarizeEffectiveSelection", () => {
       percentRemaining: 100,
       windowSeconds: FIVE_HOURS_SECONDS,
     });
+    fiveHour.pace = computeWindowPace(fiveHour, GENERATED_AT);
     const weekly = window({
       id: "weekly",
       kind: "weekly",
@@ -1051,9 +1133,65 @@ describe("summarizeEffectiveSelection", () => {
       percentRemaining: 100,
       windowSeconds: WEEK_SECONDS,
     });
+    weekly.pace = computeWindowPace(weekly, GENERATED_AT);
 
     expect(summarizeEffectiveSelection([fiveHour, weekly])).toEqual({
+      status: "known",
+      [SELECTION_SCALAR_KEY]: 1,
+    });
+  });
+
+  it("fails closed for missing resetsAt with partial or unknown usage", () => {
+    const partiallyUsed = window({
+      id: "five_hour",
+      kind: "session",
+      percentUsed: 5,
+      percentRemaining: 95,
+      windowSeconds: FIVE_HOURS_SECONDS,
+    });
+    partiallyUsed.pace = computeWindowPace(partiallyUsed, GENERATED_AT);
+    expect(summarizeEffectiveSelection([partiallyUsed])).toEqual({
       status: "unknown",
+      unmeasurableWindowIds: ["five_hour"],
+    });
+
+    const unknownUsage = window({
+      id: "five_hour",
+      kind: "session",
+      windowSeconds: FIVE_HOURS_SECONDS,
+    });
+    unknownUsage.pace = computeWindowPace(unknownUsage, GENERATED_AT);
+    expect(summarizeEffectiveSelection([unknownUsage])).toEqual({
+      status: "unknown",
+      unmeasurableWindowIds: ["five_hour"],
+    });
+  });
+
+  it("fails closed for malformed resetsAt at 100% and mixed untriggered plus malformed windows", () => {
+    const untriggered = window({
+      id: "claude_gpt_5h",
+      kind: "session",
+      percentUsed: 0,
+      percentRemaining: 100,
+      windowSeconds: FIVE_HOURS_SECONDS,
+    });
+    untriggered.pace = computeWindowPace(untriggered, GENERATED_AT);
+    const malformed = window({
+      id: "claude_gpt_weekly",
+      percentUsed: 0,
+      percentRemaining: 100,
+      windowSeconds: WEEK_SECONDS,
+      resetsAt: "not-a-date",
+    });
+    malformed.pace = computeWindowPace(malformed, GENERATED_AT);
+
+    expect(summarizeEffectiveSelection([malformed])).toEqual({
+      status: "unknown",
+      unmeasurableWindowIds: ["claude_gpt_weekly"],
+    });
+    expect(summarizeEffectiveSelection([untriggered, malformed])).toEqual({
+      status: "unknown",
+      unmeasurableWindowIds: ["claude_gpt_weekly"],
     });
   });
 

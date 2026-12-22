@@ -125,15 +125,34 @@ export function computeEffectiveRunway(
     };
   }
 
-  // No bound reports a reset, so the scope has no current cycle to derive a
-  // reset-implying verdict from: fail closed to `unknown` naming every bound
-  // rather than publishing `through_reset` or a projection. A vendor-reported
-  // zero above still yields `exhausted_now`, which needs no cycle.
+  // No bound reports a reset. When every bound is a verified untriggered
+  // zero-use window (no resetsAt at all, 100% remaining, 0% used), the scope
+  // is untouched at t = 0 of every cycle: it reaches any future reset and its
+  // linear exhaustion projection is early. Any other missing-reset shape
+  // (nonzero or unknown usage) is still a real data gap; mixed with verified
+  // untriggered windows, fail closed naming only the unmeasurable bounds. A
+  // vendor-reported zero above still yields `exhausted_now`, which needs no
+  // cycle.
   if (
     windows.every(
       (window) => resolveResetsAtOutcome(window.resetsAt).kind === "missing",
     )
   ) {
+    const unmeasurable = windows.filter(
+      (window) => !isNotYetTriggeredZeroUse(window),
+    );
+    if (windows.length > 0 && unmeasurable.length === 0) {
+      return {
+        status: "through_reset",
+        projectionConfidence: "early",
+      };
+    }
+    if (unmeasurable.length < windows.length) {
+      return {
+        status: "unknown",
+        unmeasurableWindowIds: unmeasurable.map(({ id }) => id),
+      };
+    }
     return unknownRunway(windows);
   }
 
@@ -336,8 +355,10 @@ export function summarizeEffectivePace(
  * one exception is a not-yet-triggered window - no `resetsAt` at all plus zero
  * usage - which is fully available rather than unmeasurable, so it is excluded
  * from this weighted mean instead of blocking. When every bound is that shape
- * the scalar is withheld with no blockers named; the runway aggregate withholds
- * its verdict too but names every bound (README "Effective usable runway").
+ * the scope is untouched at t = 0, whose exact limit is
+ * `100 / 100 - 0 = 1`, so the scalar is published as `1` and the runway
+ * aggregate reports `through_reset` with early confidence (README "Effective
+ * usable runway").
  */
 export function summarizeEffectiveSelection(
   windows: QuotaWindow[],
@@ -365,9 +386,13 @@ export function summarizeEffectiveSelection(
     return { status: "unknown", unmeasurableWindowIds };
   }
   if (cycleSecondsSum <= 0) {
-    // Every bound is a not-yet-triggered zero-use window, so there is no
-    // measurable cycle to weight; the scope publishes no scalar.
-    return { status: "unknown" };
+    // Every bound is a not-yet-triggered zero-use window, so the scope is
+    // untouched at t = 0: percentRemaining / timeRemainingPercent -
+    // burnMultiple = 100 / 100 - 0 = 1.
+    return {
+      status: "known",
+      [SELECTION_SCALAR_KEY]: 1,
+    };
   }
   const scopeMetric = weightedGapSum / cycleSecondsSum;
   if (!Number.isFinite(scopeMetric)) {

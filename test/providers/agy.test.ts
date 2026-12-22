@@ -303,7 +303,14 @@ describe("Antigravity quota parsing", () => {
     );
     expect(claudeGpt?.status).toBe("known");
     expect(claudeGpt?.effectivePercentRemaining).toBe(100);
-    expect(claudeGpt?.selection).toEqual({ status: "unknown" });
+    expect(claudeGpt?.selection).toEqual({
+      status: "known",
+      [SELECTION_SCALAR_KEY]: 1,
+    });
+    expect(claudeGpt?.runway).toEqual({
+      status: "through_reset",
+      projectionConfidence: "early",
+    });
   });
 
   it("omits numeric epoch-0 and 1970 reset sentinels in summary and user-status normalization", () => {

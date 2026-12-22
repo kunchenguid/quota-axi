@@ -180,8 +180,8 @@ export type EffectiveSelection = Partial<
   status: "known" | "unknown";
   /**
    * Bounding windows that blocked the scalar. Any named window makes the whole
-   * scope unmeasurable. Omitted when `status` is `unknown` only because every
-   * bound is untriggered (no cycle to weight).
+   * scope unmeasurable. Omitted when `status` is `known` or the scope has no
+   * bounding windows.
    */
   unmeasurableWindowIds?: string[];
 };
