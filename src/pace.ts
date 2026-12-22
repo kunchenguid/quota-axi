@@ -147,13 +147,7 @@ export function computeEffectiveRunway(
         projectionConfidence: "early",
       };
     }
-    if (unmeasurable.length < windows.length) {
-      return {
-        status: "unknown",
-        unmeasurableWindowIds: unmeasurable.map(({ id }) => id),
-      };
-    }
-    return unknownRunway(windows);
+    return unknownRunway(unmeasurable);
   }
 
   if (!isRepresentableDateMs(generatedAtMs)) {
@@ -172,6 +166,7 @@ export function computeEffectiveRunway(
     exhaustedAtMs: number;
   }> = [];
   let lowestConfidence: EffectiveRunway["projectionConfidence"] = "established";
+  let hasMeasuredActiveWindow = false;
 
   for (const window of windows) {
     const remaining = finiteNumber(window.percentRemaining);
@@ -228,6 +223,7 @@ export function computeEffectiveRunway(
     const resetsAtMs = resetsAt.ms;
 
     if (isZeroUse(window, remaining)) {
+      hasMeasuredActiveWindow = true;
       if ((pace.elapsedPercent ?? 0) < PACE_EARLY_ELAPSED_PERCENT) {
         lowestConfidence = "early";
       }
@@ -245,6 +241,7 @@ export function computeEffectiveRunway(
       unmeasurableWindowIds.push(window.id);
       continue;
     }
+    hasMeasuredActiveWindow = true;
     if (pace.projectionConfidence === "early") lowestConfidence = "early";
     if (exhaustedAtMs < resetsAtMs) {
       projections.push({ window, exhaustedAtMs });
@@ -258,7 +255,9 @@ export function computeEffectiveRunway(
   if (projections.length === 0) {
     return {
       status: "through_reset",
-      projectionConfidence: lowestConfidence,
+      projectionConfidence: hasMeasuredActiveWindow
+        ? lowestConfidence
+        : "early",
     };
   }
 

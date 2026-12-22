@@ -545,6 +545,38 @@ describe("computeEffectiveRunway", () => {
     });
   });
 
+  it("keeps early confidence when untriggered account bounds combine with an unopened future model cycle", () => {
+    const untriggeredAccount = window({
+      id: "seven_day",
+      percentUsed: 0,
+      percentRemaining: 100,
+      windowSeconds: WEEK_SECONDS,
+    });
+    untriggeredAccount.pace = computeWindowPace(
+      untriggeredAccount,
+      GENERATED_AT,
+    );
+
+    const unopenedModel = window({
+      id: "model:fable",
+      kind: "model",
+      percentUsed: 0,
+      percentRemaining: 100,
+      windowSeconds: WEEK_SECONDS,
+      resetsAt: new Date(
+        Date.parse(GENERATED_AT) + (WEEK_SECONDS + 1) * 1000,
+      ).toISOString(),
+    });
+    unopenedModel.pace = computeWindowPace(unopenedModel, GENERATED_AT);
+
+    expect(
+      computeEffectiveRunway([untriggeredAccount, unopenedModel], GENERATED_AT),
+    ).toEqual({
+      status: "through_reset",
+      projectionConfidence: "early",
+    });
+  });
+
   it("keeps a provably unopened model unmeasurable without an account bound", () => {
     const unopened = window({
       id: "model:fable",
