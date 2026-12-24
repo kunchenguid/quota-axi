@@ -89,6 +89,61 @@ describe("execFileText", () => {
     10000,
   );
 
+  it.skipIf(process.platform === "win32")(
+    "kills a TERM-resistant probe group when the caller is interrupted",
+    async () => {
+      tempDir = mkdtempSync(join(tmpdir(), "quota-axi-interrupt-"));
+      const pids = join(tempDir, "pids");
+      const fixture = `
+        process.on("SIGTERM", () => {});
+        require("node:fs").appendFileSync(process.argv[1], process.pid + "\\n");
+        setTimeout(() => process.exit(0), 6000);
+      `;
+      const parent = `
+        require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(fixture)}, process.argv[1]], {stdio:"inherit"});
+        ${fixture}
+      `;
+      const baseline = process.listenerCount("SIGTERM");
+      const caller = () => {};
+      process.on("SIGTERM", caller);
+      try {
+        const probe = execFileText(process.execPath, ["-e", parent, pids], 0);
+        const outcome = probe.then(
+          () => "resolved",
+          (error: { signal?: string }) => error.signal,
+        );
+        await vi.waitFor(
+          () =>
+            expect(readFileSync(pids, "utf8").trim().split("\n")).toHaveLength(
+              2,
+            ),
+          { timeout: 3000 },
+        );
+        const start = performance.now();
+        process.emit("SIGTERM", "SIGTERM");
+        expect(await outcome).toBe("SIGKILL");
+        const processes = readFileSync(pids, "utf8")
+          .trim()
+          .split("\n")
+          .map(Number);
+        await vi.waitFor(
+          () => {
+            for (const pid of processes)
+              expect(() => process.kill(pid, 0)).toThrow(
+                expect.objectContaining({ code: "ESRCH" }),
+              );
+          },
+          { timeout: 1000 },
+        );
+        expect(performance.now() - start).toBeLessThan(2000);
+      } finally {
+        process.removeListener("SIGTERM", caller);
+      }
+      expect(process.listenerCount("SIGTERM")).toBe(baseline);
+    },
+    10000,
+  );
+
   it("retains per-stream byte limits and partial UTF-8 output", async () => {
     const script =
       "process.stderr.write('abc'); process.stdout.write(Buffer.from([226])); setImmediate(() => process.stdout.write(Buffer.from([130, 172])))";

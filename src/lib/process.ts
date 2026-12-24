@@ -8,6 +8,47 @@ export type ExecFileTextOptions = {
   env?: NodeJS.ProcessEnv;
 };
 
+const probeGroups = new Set<number>();
+const interruptSignals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+function killProbeGroup(group: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-group, signal);
+  } catch {
+    // The group may already have exited.
+  }
+}
+
+function onProbeInterrupt(signal: NodeJS.Signals): void {
+  for (const group of probeGroups) killProbeGroup(group, "SIGKILL");
+  probeGroups.clear();
+  setProbeSignalListeners(false);
+  if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+}
+
+function setProbeSignalListeners(active: boolean): void {
+  for (const signal of interruptSignals) {
+    if (active) process.prependListener(signal, onProbeInterrupt);
+    else process.removeListener(signal, onProbeInterrupt);
+  }
+}
+
+function trackProbeGroup(group: number): void {
+  if (probeGroups.size === 0) setProbeSignalListeners(true);
+  probeGroups.add(group);
+}
+
+function releaseProbeGroup(group: number): void {
+  if (!probeGroups.delete(group)) return;
+  if (probeGroups.size === 0) setProbeSignalListeners(false);
+}
+
+export function otherSignalListenerCount(signal: NodeJS.Signals): number {
+  return process
+    .listeners(signal)
+    .filter((listener) => listener !== onProbeInterrupt).length;
+}
+
 export function execFileText(
   command: string,
   args: string[],
@@ -28,6 +69,8 @@ export function execFileText(
       env: invocation.environment ?? options.env,
       stdio: ["ignore", "pipe", "pipe"],
     });
+    const group = grouped ? child.pid : undefined;
+    if (group) trackProbeGroup(group);
     // A busy host's full ps table with command lines runs well past 1 MiB.
     const maxBuffer = options.maxBufferBytes ?? 16 * 1024 * 1024;
     const stdout: Uint8Array[] = [];
@@ -44,22 +87,18 @@ export function execFileText(
       );
       child.stdout.destroy();
       child.stderr.destroy();
-      if (!grouped || !child.pid) {
+      if (!group) {
         child.kill();
         return;
       }
-      const group = -child.pid;
-      const signal = (name: NodeJS.Signals) => {
-        try {
-          process.kill(group, name);
-        } catch {
-          // The group may already have exited.
-        }
-      };
-      signal("SIGTERM");
+      killProbeGroup(group, "SIGTERM");
       // A descendant can survive the leader and close its pipes. Keep this
       // timer alive even after close, including for a one-shot CLI read.
-      setTimeout(() => signal("SIGKILL"), 250);
+      setTimeout(() => {
+        if (!probeGroups.has(group)) return;
+        killProbeGroup(group, "SIGKILL");
+        releaseProbeGroup(group);
+      }, 250);
     };
     const timer =
       timeoutMs > 0
@@ -75,11 +114,13 @@ export function execFileText(
     }
     child.once("error", (error) => {
       clearTimeout(timer);
+      if (group && !stopped) releaseProbeGroup(group);
       reject(error);
     });
     child.once("close", (code, signal) => {
       clearTimeout(timer);
       if (stopped) return;
+      if (group) releaseProbeGroup(group);
       if (code === 0) resolve(Buffer.concat(stdout).toString());
       else
         reject(Object.assign(new Error("CLI probe failed"), { code, signal }));
