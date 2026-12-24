@@ -1,4 +1,4 @@
-import { execFile, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import * as path from "node:path";
@@ -19,35 +19,71 @@ export function execFileText(
       ? { maxBufferBytes: optionsOrMaxBuffer }
       : optionsOrMaxBuffer;
   return new Promise((resolve, reject) => {
-    let invocation: ReturnType<typeof shimInvocation>;
-    try {
-      invocation = shimInvocation(command, args, options.env);
-    } catch (error) {
-      reject(error);
-      return;
-    }
-    execFile(
-      invocation.command,
-      invocation.args,
-      {
-        timeout: timeoutMs,
-        // A busy multi-agent host's full `ps` table with command lines runs
-        // well past 1 MiB, which surfaced as an unexplained probe failure.
-        maxBuffer: options.maxBufferBytes ?? 16 * 1024 * 1024,
-        ...(invocation.environment
-          ? { env: invocation.environment }
-          : options.env
-            ? { env: options.env }
-            : {}),
-      },
-      (error, stdout) => {
-        if (error) {
-          reject(error);
-          return;
+    const invocation = shimInvocation(command, args, options.env);
+    // execFile only signals the direct child. On POSIX give the probe its own
+    // group so descendants holding the output pipes share its deadline.
+    const grouped = process.platform !== "win32";
+    const child = spawn(invocation.command, invocation.args, {
+      detached: grouped,
+      env: invocation.environment ?? options.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    // A busy host's full ps table with command lines runs well past 1 MiB.
+    const maxBuffer = options.maxBufferBytes ?? 16 * 1024 * 1024;
+    const stdout: Uint8Array[] = [];
+    let stopped = false;
+    const stop = (code: string) => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      reject(
+        Object.assign(new Error("CLI probe failed"), {
+          code,
+          killed: code === "ETIMEDOUT",
+        }),
+      );
+      child.stdout.destroy();
+      child.stderr.destroy();
+      if (!grouped || !child.pid) {
+        child.kill();
+        return;
+      }
+      const group = -child.pid;
+      const signal = (name: NodeJS.Signals) => {
+        try {
+          process.kill(group, name);
+        } catch {
+          // The group may already have exited.
         }
-        resolve(String(stdout));
-      },
-    );
+      };
+      signal("SIGTERM");
+      // A descendant can survive the leader and close its pipes. Keep this
+      // timer alive even after close, including for a one-shot CLI read.
+      setTimeout(() => signal("SIGKILL"), 250);
+    };
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => stop("ETIMEDOUT"), timeoutMs)
+        : undefined;
+    for (const stream of [child.stdout, child.stderr]) {
+      let bytes = 0;
+      stream.on("data", (chunk: Uint8Array) => {
+        bytes += chunk.length;
+        if (bytes > maxBuffer) return stop("ERR_CHILD_PROCESS_STDIO_MAXBUFFER");
+        if (stream === child.stdout) stdout.push(chunk);
+      });
+    }
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.once("close", (code, signal) => {
+      clearTimeout(timer);
+      if (stopped) return;
+      if (code === 0) resolve(Buffer.concat(stdout).toString());
+      else
+        reject(Object.assign(new Error("CLI probe failed"), { code, signal }));
+    });
   });
 }
 

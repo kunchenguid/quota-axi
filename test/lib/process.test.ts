@@ -1,8 +1,14 @@
 import { spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   commandExists,
   currentUserProcessListArgs,
@@ -41,6 +47,62 @@ describe("commandExists", () => {
 
     expect(await commandExists(command)).toBe(true);
     expect(await commandExists("quota-axi-missing")).toBe(false);
+  });
+});
+
+describe("execFileText", () => {
+  it.skipIf(process.platform === "win32")(
+    "rejects at the deadline and stops a TERM-resistant probe and its descendant",
+    async () => {
+      tempDir = mkdtempSync(join(tmpdir(), "quota-axi-timeout-"));
+      const pids = join(tempDir, "pids");
+      // Both processes self-expire even if the timeout regresses.
+      const fixture = `
+        process.on("SIGTERM", () => {});
+        require("node:fs").appendFileSync(process.argv[1], process.pid + "\\n");
+        setTimeout(() => process.exit(0), 6000);
+      `;
+      const parent = `
+        ${fixture}
+        require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(fixture)}, process.argv[1]], {stdio:"inherit"});
+      `;
+      const start = performance.now();
+      await expect(
+        execFileText(process.execPath, ["-e", parent, pids], 1500),
+      ).rejects.toMatchObject({ code: "ETIMEDOUT", killed: true });
+      expect(performance.now() - start).toBeLessThan(3500);
+      const processes = readFileSync(pids, "utf8")
+        .trim()
+        .split("\n")
+        .map(Number);
+      expect(processes).toHaveLength(2);
+      await vi.waitFor(
+        () => {
+          for (const pid of processes)
+            expect(() => process.kill(pid, 0)).toThrow(
+              expect.objectContaining({ code: "ESRCH" }),
+            );
+        },
+        { timeout: 2500 },
+      );
+    },
+    10000,
+  );
+
+  it("retains per-stream byte limits and partial UTF-8 output", async () => {
+    const script =
+      "process.stderr.write('abc'); process.stdout.write(Buffer.from([226])); setImmediate(() => process.stdout.write(Buffer.from([130, 172])))";
+    await expect(
+      execFileText(process.execPath, ["-e", script], 5000, 3),
+    ).resolves.toBe("€");
+    await expect(
+      execFileText(
+        process.execPath,
+        ["-e", "process.stderr.write('abcd')"],
+        5000,
+        3,
+      ),
+    ).rejects.toMatchObject({ code: "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" });
   });
 });
 
