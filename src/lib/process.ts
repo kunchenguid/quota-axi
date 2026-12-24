@@ -74,6 +74,7 @@ export function execFileText(
     // A busy host's full ps table with command lines runs well past 1 MiB.
     const maxBuffer = options.maxBufferBytes ?? 16 * 1024 * 1024;
     const stdout: Uint8Array[] = [];
+    const stderr: Uint8Array[] = [];
     let stopped = false;
     const stop = (code: string) => {
       if (stopped) return;
@@ -109,7 +110,7 @@ export function execFileText(
       stream.on("data", (chunk: Uint8Array) => {
         bytes += chunk.length;
         if (bytes > maxBuffer) return stop("ERR_CHILD_PROCESS_STDIO_MAXBUFFER");
-        if (stream === child.stdout) stdout.push(chunk);
+        (stream === child.stdout ? stdout : stderr).push(chunk);
       });
     }
     child.once("error", (error) => {
@@ -122,8 +123,17 @@ export function execFileText(
       if (stopped) return;
       if (group) releaseProbeGroup(group);
       if (code === 0) resolve(Buffer.concat(stdout).toString());
-      else
-        reject(Object.assign(new Error("CLI probe failed"), { code, signal }));
+      else {
+        const cmd = [invocation.command, ...invocation.args].join(" ");
+        reject(
+          Object.assign(
+            new Error(
+              `Command failed: ${cmd}\n${Buffer.concat(stderr).toString()}`,
+            ),
+            { code, killed: false, signal, cmd },
+          ),
+        );
+      }
     });
   });
 }

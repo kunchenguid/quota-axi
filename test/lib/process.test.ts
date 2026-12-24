@@ -144,6 +144,26 @@ describe("execFileText", () => {
     10000,
   );
 
+  it("reports stderr but not stdout like execFile on a non-zero exit", async () => {
+    const script =
+      "process.stdout.write('synthetic-' + 'secret'); process.stderr.write('Error: no such table: credential'); process.exitCode = 1";
+    const error = await execFileText(
+      process.execPath,
+      ["-e", script],
+      5000,
+    ).catch((caught: unknown) => caught);
+    const cmd = `${process.execPath} -e ${script}`;
+    expect(error).toMatchObject({
+      message: `Command failed: ${cmd}\nError: no such table: credential`,
+      code: 1,
+      killed: false,
+      signal: null,
+      cmd,
+    });
+    expect(JSON.stringify(error)).not.toContain("synthetic-secret");
+    expect(String((error as Error).message)).not.toContain("synthetic-secret");
+  });
+
   it("retains per-stream byte limits and partial UTF-8 output", async () => {
     const script =
       "process.stderr.write('abc'); process.stdout.write(Buffer.from([226])); setImmediate(() => process.stdout.write(Buffer.from([130, 172])))";
