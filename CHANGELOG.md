@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.76](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.75...quota-axi-v0.1.76) (2026-12-25)
+
+
+### Bug Fixes
+
+* **lib:** bound CLI probes whose descendants outlive the timeout ([#440](https://github.com/kunchenguid/quota-axi/issues/440)) ([311418f](https://github.com/kunchenguid/quota-axi/commit/311418fbe0b2c2df9718335d2f935446ce3cc60e))
+
 ## [0.1.75](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.74...quota-axi-v0.1.75) (2026-12-21)
 
 
