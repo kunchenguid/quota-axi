@@ -312,6 +312,8 @@ export function isAccountKey(value: unknown): value is string {
 export type ProviderAccount = {
   /** Opaque local lane identity, stable across refresh and discovery order. */
   accountKey: string;
+  /** A sibling reported alone must not overwrite the selected account's cache slot. */
+  retainAccountKey?: boolean;
   /** Exact local selector evidence, published on the lane's row by `--full`. */
   locator?: AccountLocator;
   /**
