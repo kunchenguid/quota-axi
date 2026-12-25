@@ -877,8 +877,11 @@ process.disconnect();
       runner.on("message", (message) => messages.push(message));
       let child: { pid: number; descendant: number; cwd: string } | undefined;
       try {
+        // Readiness only waits out tsx startup and two node spawns, which a
+        // loaded machine stretches well past 4s; the cleanup bound below is
+        // the property under test and keeps its tight budget.
         await vi.waitFor(() => expect(existsSync(ready)).toBe(true), {
-          timeout: 4000,
+          timeout: 20_000,
           interval: 20,
         });
         child = JSON.parse(readFileSync(ready, "utf8")) as typeof child;
@@ -923,6 +926,6 @@ process.disconnect();
         rmSync(directory, { recursive: true, force: true });
       }
     },
-    10000,
+    30_000,
   );
 });

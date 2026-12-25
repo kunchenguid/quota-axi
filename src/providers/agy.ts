@@ -138,6 +138,7 @@ export async function fetchQuotaWithRuntime(
       plan: quota.plan,
       account: quota.account,
       windows: quota.windows,
+      ...(quota.credits ? { credits: quota.credits } : {}),
       refreshedAt: quota.refreshedAt,
       sourcesTried: sourceNames(attempts),
       attempts,
@@ -259,6 +260,7 @@ async function fetchCliQuota(runtime: AgyProbeRuntime): Promise<{
   plan?: string;
   account?: ProviderQuota["account"];
   windows: QuotaWindow[];
+  credits?: ProviderQuota["credits"];
   refreshedAt: string;
 }> {
   let commandPath: string | undefined;
@@ -272,18 +274,33 @@ async function fetchCliQuota(runtime: AgyProbeRuntime): Promise<{
   }
 
   let text: string;
+  let credits: ProviderQuota["credits"];
   let openerGuard: Awaited<ReturnType<typeof createOpenerGuard>> | undefined;
+  let creditsRead: Promise<ProviderQuota["credits"]> | undefined;
   try {
     openerGuard = await createOpenerGuard();
-    text = await runtime.execFileText(
-      commandPath,
-      ["-p", "/quota", "--output-format", "json"],
-      CLI_QUOTA_TIMEOUT_MS,
-      { env: openerGuard.env },
+    const env = openerGuard.env;
+    const printRead = (command: string) =>
+      runtime.execFileText(
+        commandPath,
+        ["-p", command, "--output-format", "json"],
+        CLI_QUOTA_TIMEOUT_MS,
+        { env },
+      );
+    // The AI credits balance is what the CLI spends once a plan window is
+    // exhausted, so it explains a 0% window that still works (or one that
+    // does not). It is supplementary: read it alongside /quota and never let
+    // its failure decide the provider's outcome.
+    creditsRead = printRead("/credits").then(
+      (output) => normalizeAgyPrintCredits(parseJsonOrUndefined(output)),
+      () => undefined,
     );
+    text = await printRead("/quota");
   } catch (error) {
     throw sanitizeCliError(error);
   } finally {
+    // Both children inherit the opener guard's PATH, so it outlives them.
+    credits = await creditsRead;
     await openerGuard?.dispose();
   }
   let parsed: unknown;
@@ -296,7 +313,15 @@ async function fetchCliQuota(runtime: AgyProbeRuntime): Promise<{
   if (!summary || summary.windows.length === 0) {
     throw new AgyMalformedResponseError("agy /quota quota summary malformed");
   }
-  return summary;
+  return credits ? { ...summary, credits } : summary;
+}
+
+function parseJsonOrUndefined(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
 }
 
 async function createOpenerGuard(): Promise<{
@@ -383,6 +408,27 @@ export function normalizeAgyPrintUsage(raw: unknown):
   )
     return undefined;
   return normalizeAgyQuotaSummary(objectValue(command?.data));
+}
+
+/**
+ * The `agy -p "/credits" --output-format json` envelope carries the account's
+ * AI credits balance as `command.data.remaining_credits`. Only a finite,
+ * non-negative number is a balance; anything else is no reading.
+ */
+export function normalizeAgyPrintCredits(
+  raw: unknown,
+): ProviderQuota["credits"] | undefined {
+  const root = objectValue(raw);
+  const command = objectValue(root?.command);
+  const name = stringValue(command?.name);
+  if (name !== "credits" && name !== "/credits") return undefined;
+  const data = objectValue(command?.data);
+  const remaining = data?.remaining_credits;
+  if (typeof remaining !== "number" || !Number.isFinite(remaining)) {
+    return undefined;
+  }
+  if (remaining < 0) return undefined;
+  return { remaining, unit: "credits" };
 }
 
 export function normalizeAgyUserStatus(raw: unknown):
