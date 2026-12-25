@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { homedir, userInfo } from "node:os";
+import { claudeListedOnly } from "./claude-profile.js";
 
 /**
  * Every environment variable a provider consults to choose which profile,
@@ -76,6 +77,8 @@ export function reuseContextId(
         homedir(),
         currentUsername(),
         CREDENTIAL_SELECTION_ENV.map((name) => environment[name] ?? null),
+        // Keep the previous digest for every read without the opt-in.
+        ...(claudeListedOnly(environment) ? ["claude-listed-only"] : []),
       ]),
     )
     .digest("hex");

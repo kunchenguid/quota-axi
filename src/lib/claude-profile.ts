@@ -88,6 +88,17 @@ export function claudeListedProfiles(
   return dirs.length || invalid.length ? { dirs, invalid } : undefined;
 }
 
+/** The switch cannot opt a single-profile read into account discovery. */
+export function claudeListedOnly(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return Boolean(
+    env[CLAUDE_PROFILES_ENV] &&
+    env.QUOTA_AXI_CLAUDE_PROFILES_ONLY === "1" &&
+    claudeListedProfiles(env)?.dirs.length,
+  );
+}
+
 /** The `Claude Code-credentials-<8 lowercase hex>` shape the vendor writes. */
 export function isOpaqueSuffixedKeychainService(service: string): boolean {
   return (
