@@ -58,7 +58,8 @@ describe("execFileText", () => {
     async (order) => {
       const directory = mkdtempSync(join(tmpdir(), "quota-axi-signal-"));
       tempDir = directory;
-      // Both fake CLIs ignore TERM and expire independently of the runner.
+      // Both fake CLIs ignore TERM and expire independently of the runner,
+      // after the longest startup (two 6s readiness waits) plus 4s cleanup.
       const fixture = (name: string) => {
         const file = join(directory, name + ".cjs");
         writeFileSync(
@@ -66,7 +67,7 @@ describe("execFileText", () => {
           `#!${process.execPath}
 process.on("SIGTERM", () => {});
 require("node:fs").writeFileSync(__filename + ".pid", String(process.pid));
-setTimeout(() => process.exit(0), 8000);
+setTimeout(() => process.exit(0), 12000);
 `,
           { mode: 0o700 },
         );
@@ -110,7 +111,8 @@ if (process.env.ORDER !== "alone") {
             expect(value).toBeGreaterThan(1);
             return value;
           },
-          { timeout: 3000 },
+          // tsx startup alone can take seconds under parallel suite load.
+          { timeout: 6000 },
         );
         children.add(pid);
       };
@@ -143,7 +145,7 @@ if (process.env.ORDER !== "alone") {
         }
       }
     },
-    15000,
+    20000,
   );
 
   it.skipIf(process.platform === "win32")(
