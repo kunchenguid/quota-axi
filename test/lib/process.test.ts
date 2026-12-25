@@ -51,6 +51,101 @@ describe("commandExists", () => {
 });
 
 describe("execFileText", () => {
+  it
+    .skipIf(process.platform === "win32")
+    .each(["alone", "before Claude", "after Claude"])(
+    "preserves default SIGTERM exit when a probe starts %s",
+    async (order) => {
+      const directory = mkdtempSync(join(tmpdir(), "quota-axi-signal-"));
+      tempDir = directory;
+      // Both fake CLIs ignore TERM and expire independently of the runner.
+      const fixture = (name: string) => {
+        const file = join(directory, name + ".cjs");
+        writeFileSync(
+          file,
+          `#!${process.execPath}
+process.on("SIGTERM", () => {});
+require("node:fs").writeFileSync(__filename + ".pid", String(process.pid));
+setTimeout(() => process.exit(0), 8000);
+`,
+          { mode: 0o700 },
+        );
+        return file;
+      };
+      const probe = fixture("probe");
+      const claude = fixture("claude");
+      const runner = spawn(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "-e",
+          `
+import { execFileText } from "./src/lib/process.ts";
+import { fetchClaudeNativeQuota } from "./src/providers/claude-native-quota.ts";
+const startProbe = () => execFileText(process.env.PROBE, [], 0).catch(() => {});
+if (process.env.ORDER === "after Claude") process.once("message", startProbe);
+else startProbe();
+if (process.env.ORDER !== "alone") {
+  await fetchClaudeNativeQuota({ findClaude: async () => process.env.CLAUDE });
+}
+`,
+        ],
+        {
+          env: {
+            PATH: process.env.PATH,
+            ORDER: order,
+            PROBE: probe,
+            CLAUDE: claude,
+          },
+          stdio: ["ignore", "ignore", "inherit", "ipc"],
+        },
+      );
+      const children = new Set<number>();
+      const ready = async (file: string) => {
+        const pid = await vi.waitFor(
+          () => {
+            const value = Number(readFileSync(file + ".pid", "utf8"));
+            expect(value).toBeGreaterThan(1);
+            return value;
+          },
+          { timeout: 3000 },
+        );
+        children.add(pid);
+      };
+      try {
+        if (order !== "alone") await ready(claude);
+        if (order === "after Claude") runner.send("start");
+        await ready(probe);
+        runner.kill("SIGTERM");
+        await vi.waitFor(
+          () => {
+            expect(runner.signalCode).toBe("SIGTERM");
+            for (const pid of children) {
+              expect(() => process.kill(pid, 0)).toThrow(
+                expect.objectContaining({ code: "ESRCH" }),
+              );
+              children.delete(pid);
+            }
+          },
+          // Native shutdown gives TERM-resistant children two seconds before KILL.
+          { timeout: 4000 },
+        );
+      } finally {
+        runner.kill("SIGKILL");
+        for (const pid of children) {
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {
+            // Already cleaned up by the runner.
+          }
+        }
+      }
+    },
+    15000,
+  );
+
   it.skipIf(process.platform === "win32")(
     "rejects at the deadline and stops a TERM-resistant probe and its descendant",
     async () => {
