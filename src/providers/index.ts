@@ -9,6 +9,7 @@ import { devinAdapter } from "./devin.js";
 import { elevenLabsAdapter } from "./elevenlabs.js";
 import { grokAdapter } from "./grok.js";
 import { higgsfieldAdapter } from "./higgsfield.js";
+import { qwenAdapter } from "./qwen.js";
 import { kimiAdapter } from "./kimi.js";
 import { opencodeGoAdapter } from "./opencode-go.js";
 import { minimaxAdapter } from "./minimax.js";
@@ -43,6 +44,7 @@ export const PROVIDERS: Record<ProviderId, ProviderAdapter> = {
   devin: devinAdapter,
   muse: museAdapter,
   higgsfield: higgsfieldAdapter,
+  qwen: qwenAdapter,
 };
 
 export function parseProviders(value: string | undefined): ProviderId[] {
