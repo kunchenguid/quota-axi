@@ -1,4 +1,4 @@
-import { execFile, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import * as path from "node:path";
@@ -7,6 +7,47 @@ export type ExecFileTextOptions = {
   maxBufferBytes?: number;
   env?: NodeJS.ProcessEnv;
 };
+
+const probeGroups = new Set<number>();
+const interruptSignals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+function killProbeGroup(group: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-group, signal);
+  } catch {
+    // The group may already have exited.
+  }
+}
+
+function onProbeInterrupt(signal: NodeJS.Signals): void {
+  for (const group of probeGroups) killProbeGroup(group, "SIGKILL");
+  probeGroups.clear();
+  setProbeSignalListeners(false);
+  if (process.listenerCount(signal) === 0) process.kill(process.pid, signal);
+}
+
+function setProbeSignalListeners(active: boolean): void {
+  for (const signal of interruptSignals) {
+    if (active) process.prependListener(signal, onProbeInterrupt);
+    else process.removeListener(signal, onProbeInterrupt);
+  }
+}
+
+function trackProbeGroup(group: number): void {
+  if (probeGroups.size === 0) setProbeSignalListeners(true);
+  probeGroups.add(group);
+}
+
+function releaseProbeGroup(group: number): void {
+  if (!probeGroups.delete(group)) return;
+  if (probeGroups.size === 0) setProbeSignalListeners(false);
+}
+
+export function otherSignalListenerCount(signal: NodeJS.Signals): number {
+  return process
+    .listeners(signal)
+    .filter((listener) => listener !== onProbeInterrupt).length;
+}
 
 export function execFileText(
   command: string,
@@ -19,35 +60,81 @@ export function execFileText(
       ? { maxBufferBytes: optionsOrMaxBuffer }
       : optionsOrMaxBuffer;
   return new Promise((resolve, reject) => {
-    let invocation: ReturnType<typeof shimInvocation>;
-    try {
-      invocation = shimInvocation(command, args, options.env);
-    } catch (error) {
-      reject(error);
-      return;
+    const invocation = shimInvocation(command, args, options.env);
+    // execFile only signals the direct child. On POSIX give the probe its own
+    // group so descendants holding the output pipes share its deadline.
+    const grouped = process.platform !== "win32";
+    const child = spawn(invocation.command, invocation.args, {
+      detached: grouped,
+      env: invocation.environment ?? options.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const group = grouped ? child.pid : undefined;
+    if (group) trackProbeGroup(group);
+    // A busy host's full ps table with command lines runs well past 1 MiB.
+    const maxBuffer = options.maxBufferBytes ?? 16 * 1024 * 1024;
+    const stdout: Uint8Array[] = [];
+    const stderr: Uint8Array[] = [];
+    let stopped = false;
+    const stop = (code: string) => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(timer);
+      reject(
+        Object.assign(new Error("CLI probe failed"), {
+          code,
+          killed: code === "ETIMEDOUT",
+        }),
+      );
+      child.stdout.destroy();
+      child.stderr.destroy();
+      if (!group) {
+        child.kill();
+        return;
+      }
+      killProbeGroup(group, "SIGTERM");
+      // A descendant can survive the leader and close its pipes. Keep this
+      // timer alive even after close, including for a one-shot CLI read.
+      setTimeout(() => {
+        if (!probeGroups.has(group)) return;
+        killProbeGroup(group, "SIGKILL");
+        releaseProbeGroup(group);
+      }, 250);
+    };
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => stop("ETIMEDOUT"), timeoutMs)
+        : undefined;
+    for (const stream of [child.stdout, child.stderr]) {
+      let bytes = 0;
+      stream.on("data", (chunk: Uint8Array) => {
+        bytes += chunk.length;
+        if (bytes > maxBuffer) return stop("ERR_CHILD_PROCESS_STDIO_MAXBUFFER");
+        (stream === child.stdout ? stdout : stderr).push(chunk);
+      });
     }
-    execFile(
-      invocation.command,
-      invocation.args,
-      {
-        timeout: timeoutMs,
-        // A busy multi-agent host's full `ps` table with command lines runs
-        // well past 1 MiB, which surfaced as an unexplained probe failure.
-        maxBuffer: options.maxBufferBytes ?? 16 * 1024 * 1024,
-        ...(invocation.environment
-          ? { env: invocation.environment }
-          : options.env
-            ? { env: options.env }
-            : {}),
-      },
-      (error, stdout) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolve(String(stdout));
-      },
-    );
+    child.once("error", (error) => {
+      clearTimeout(timer);
+      if (group && !stopped) releaseProbeGroup(group);
+      reject(error);
+    });
+    child.once("close", (code, signal) => {
+      clearTimeout(timer);
+      if (stopped) return;
+      if (group) releaseProbeGroup(group);
+      if (code === 0) resolve(Buffer.concat(stdout).toString());
+      else {
+        const cmd = [invocation.command, ...invocation.args].join(" ");
+        reject(
+          Object.assign(
+            new Error(
+              `Command failed: ${cmd}\n${Buffer.concat(stderr).toString()}`,
+            ),
+            { code, killed: false, signal, cmd },
+          ),
+        );
+      }
+    });
   });
 }
 
