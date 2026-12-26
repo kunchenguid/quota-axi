@@ -389,7 +389,14 @@ export function normalizeCursorUsage(
   };
 }
 
-async function fetchCursorUsage(credentials: CursorCredentials): Promise<{
+/**
+ * Reads the Cursor-account plan through the first-party dashboard RPCs. The
+ * Grok provider reuses this exact reading for the Grok Build unified login,
+ * whose session is a Cursor-account session.
+ */
+export async function fetchCursorUsage(
+  credentials: CursorCredentials,
+): Promise<{
   plan?: string;
   account?: ProviderQuota["account"];
   windows: QuotaWindow[];
@@ -729,13 +736,13 @@ function cursorSuccess(
   });
 }
 
-class CursorAuthError extends Error {
+export class CursorAuthError extends Error {
   constructor() {
     super("Cursor sign-in required");
   }
 }
 
-class RateLimitError extends Error {
+export class RateLimitError extends Error {
   constructor(readonly retryAfter: string | undefined) {
     super("Cursor quota endpoint rate limited");
   }

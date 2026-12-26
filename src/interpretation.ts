@@ -664,6 +664,11 @@ function grokSemantics(
   windows: QuotaWindow[],
   generatedAt: string,
 ): QuotaSemantics {
+  // The Grok CLI 2.0 unified login reports the Cursor-account plan through the
+  // Cursor dashboard reading, so those windows keep that reading's semantics.
+  if (windows.some(({ id }) => isCursorDashboardWindowId(id))) {
+    return cursorSemantics(windows, generatedAt, "Grok Build");
+  }
   const shared = windows.filter(({ id }) => id === "credits");
   const products = windows.filter(({ id }) => id.startsWith("product:"));
   const unresolved = windows.filter(
@@ -745,9 +750,14 @@ const CURSOR_IDE_WINDOW_IDS = [
 ];
 const CURSOR_GROK_BOT_WINDOW_ID = "grok_bot";
 
+function isCursorDashboardWindowId(id: string): boolean {
+  return CURSOR_IDE_WINDOW_IDS.includes(id) || id === CURSOR_GROK_BOT_WINDOW_ID;
+}
+
 function cursorSemantics(
   windows: QuotaWindow[],
   generatedAt: string,
+  name = "Cursor",
 ): QuotaSemantics {
   const ide = windows.filter(({ id }) => CURSOR_IDE_WINDOW_IDS.includes(id));
   const grokBot = windows.filter(({ id }) => id === CURSOR_GROK_BOT_WINDOW_ID);
@@ -765,15 +775,14 @@ function cursorSemantics(
   if (unresolved.length > 0) {
     return {
       status: "partial",
-      description:
-        "Cursor's included, auto, API usage, and spend-limit windows jointly bound every model, so effective remaining is the minimum across those named windows. The Grok Bot weekly window is an independent resource. Unfamiliar windows are not folded into either bound, so they stay unresolved.",
+      description: `${name}'s included, auto, API usage, and spend-limit windows jointly bound every model, so effective remaining is the minimum across those named windows. The Grok Bot weekly window is an independent resource. Unfamiliar windows are not folded into either bound, so they stay unresolved.`,
       effectiveAvailability,
       unresolvedWindowIds: unresolved.map(({ id }) => id),
     };
   }
   return knownSemantics(
     effectiveAvailability,
-    "Cursor's included, auto, API usage, and spend-limit windows jointly bound every model, so effective remaining is the minimum across those named windows. The Grok Bot weekly window is an independent resource.",
+    `${name}'s included, auto, API usage, and spend-limit windows jointly bound every model, so effective remaining is the minimum across those named windows. The Grok Bot weekly window is an independent resource.`,
   );
 }
 

@@ -3288,6 +3288,347 @@ describe("Grok delegated credential refresh", () => {
   });
 });
 
+const CURSOR_DASHBOARD_URL =
+  "https://api2.cursor.sh/aiserver.v1.DashboardService";
+
+/**
+ * The Grok CLI 2.0 unified store: the Cursor-account session the CLI now
+ * uses, beside the older x.ai OIDC entry it no longer refreshes.
+ */
+function writeUnifiedAuth(
+  options: {
+    sessionKey?: string;
+    sessionExpiresAt?: string;
+    file?: string;
+  } = {},
+): void {
+  writeAuth(
+    {
+      "cursor::session": {
+        key: options.sessionKey ?? "unified-session-token-fixture",
+        auth_mode: "oidc",
+        user_id: "user-fixture",
+        email: null,
+        // Deliberately not a token fixture. Only field presence is observable.
+        refresh_token: true,
+        expires_at: options.sessionExpiresAt ?? "2035-01-01T00:00:00Z",
+      },
+      "https://auth.x.ai::client-fixture": {
+        key: "leftover-xai-token-fixture",
+        auth_mode: "oidc",
+        oidc_issuer: "https://auth.x.ai",
+        refresh_token: true,
+        expires_at: "2020-01-01T00:00:00.000Z",
+      },
+    },
+    options.file,
+  );
+}
+
+function stubCursorDashboard(
+  options: { status?: number } = {},
+): ReturnType<typeof vi.fn> {
+  const fetchMock = vi.fn(async (url: string) => {
+    if (options.status !== undefined) {
+      return new Response("{}", { status: options.status });
+    }
+    if (url.endsWith("/GetPlanInfo")) {
+      return new Response(JSON.stringify({ planInfo: { planName: "Super" } }));
+    }
+    if (url.endsWith("/GetSandUsageStatus")) {
+      return new Response(
+        JSON.stringify({
+          currentPeriodStart: "2026-12-04T17:38:14.073Z",
+          nextResetTimestampUtc: "2026-12-11T17:38:14.073Z",
+          usagePercent: 12,
+        }),
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        billingCycleStart: "2026-12-04T17:38:14.073Z",
+        billingCycleEnd: "2026-12-11T17:38:14.073Z",
+        planUsage: { totalPercentUsed: 4, autoPercentUsed: 2 },
+      }),
+    );
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return fetchMock;
+}
+
+describe("Grok Build unified login", () => {
+  it("reads the plan through the Cursor dashboard instead of reporting the leftover x.ai entry as expired", async () => {
+    writeUnifiedAuth();
+    const fetchMock = stubCursorDashboard();
+
+    const result = await fetchQuota({
+      allowKeychainPrompt: false,
+      refreshCredentials: false,
+    });
+
+    expect(result).toMatchObject({
+      provider: "grok",
+      label: "Grok Build",
+      source: "api",
+      plan: "Super",
+      state: {
+        status: "fresh",
+        authStatus: "usable",
+        sourcesTried: ["grok-build", "pi:xai"],
+      },
+      attempts: [
+        { source: "grok-build", status: "success" },
+        { source: "pi:xai", status: "skipped", error: "credentials_missing" },
+      ],
+    });
+    expect(result.state.reason).toBeUndefined();
+    expect(result.state.remedyCommand).toBeUndefined();
+    expect(result.windows).toEqual([
+      expect.objectContaining({
+        id: "included_usage",
+        percentUsed: 4,
+        resetsAt: "2026-12-11T17:38:14.073Z",
+      }),
+      expect.objectContaining({ id: "auto_usage", percentUsed: 2 }),
+      expect.objectContaining({
+        id: "grok_bot",
+        kind: "weekly",
+        percentUsed: 12,
+        percentRemaining: 88,
+        startsAt: "2026-12-04T17:38:14.073Z",
+        resetsAt: "2026-12-11T17:38:14.073Z",
+      }),
+    ]);
+    const urls = fetchMock.mock.calls.map(([url]) => url as string).sort();
+    expect(urls).toEqual([
+      `${CURSOR_DASHBOARD_URL}/GetCurrentPeriodUsage`,
+      `${CURSOR_DASHBOARD_URL}/GetPlanInfo`,
+      `${CURSOR_DASHBOARD_URL}/GetSandUsageStatus`,
+    ]);
+    for (const [, init] of fetchMock.mock.calls) {
+      expect((init as RequestInit).headers).toMatchObject({
+        authorization: "Bearer unified-session-token-fixture",
+      });
+    }
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain("unified-session-token-fixture");
+    expect(serialized).not.toContain("leftover-xai-token-fixture");
+  });
+
+  it("keeps the Grok name when Pi consumer credits answer after the dashboard rejects the unified session", async () => {
+    writeUnifiedAuth();
+    writeValidPiXaiOauth();
+    const fetchMock = vi.fn(async (url: string) =>
+      url.startsWith(CURSOR_DASHBOARD_URL)
+        ? new Response("{}", { status: 401 })
+        : grpcResponse(consumerPayload()),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const result = await fetchQuota({
+      allowKeychainPrompt: false,
+      refreshCredentials: false,
+    });
+
+    expect(result).toMatchObject({
+      provider: "grok",
+      label: "Grok",
+      source: "web",
+      state: { status: "fresh" },
+    });
+    expect(result.attempts).toEqual([
+      {
+        source: "grok-build",
+        status: "failed",
+        error: "Grok sign-in required",
+      },
+      { source: "pi:xai", status: "success", credentialPresent: true },
+    ]);
+  });
+
+  it("applies the Cursor-account window semantics under the Grok Build name", async () => {
+    writeUnifiedAuth();
+    stubCursorDashboard();
+
+    const result = withQuotaSemantics(
+      await fetchQuota({
+        allowKeychainPrompt: false,
+        refreshCredentials: false,
+      }),
+      "2026-12-07T00:00:00.000Z",
+    );
+
+    expect(result.quotaSemantics).toMatchObject({
+      status: "known",
+      description: expect.stringMatching(/^Grok Build's /),
+      effectiveAvailability: [
+        {
+          scope: "all_models",
+          effectivePercentRemaining: 96,
+          boundedBy: ["included_usage", "auto_usage"],
+        },
+        {
+          scope: "grok_bot",
+          effectivePercentRemaining: 88,
+          boundedBy: ["grok_bot"],
+        },
+      ],
+    });
+  });
+
+  it("reports auth available for the unified store", async () => {
+    writeUnifiedAuth();
+
+    const auth = await inspectAuth({
+      allowKeychainPrompt: false,
+      refreshCredentials: false,
+    });
+
+    expect(auth.sources[0]).toMatchObject({
+      source: "auth-json",
+      status: "available",
+    });
+  });
+
+  it("treats a dashboard rejection of a live session as sign-in required without running the Grok CLI", async () => {
+    writeUnifiedAuth({ file: useCliOwnedStore() });
+    const delegate = stubGrokCli();
+    stubCursorDashboard({ status: 401 });
+
+    const result = await fetchQuota({
+      allowKeychainPrompt: false,
+      refreshCredentials: true,
+    });
+
+    expect(result).toMatchObject({
+      label: "Grok Build",
+      windows: [],
+      state: {
+        status: "auth_required",
+        authStatus: "unusable",
+        error: "Grok sign-in required",
+      },
+      attempts: [
+        {
+          source: "grok-build",
+          status: "failed",
+          error: "Grok sign-in required",
+        },
+        { source: "pi:xai", status: "skipped", error: "credentials_missing" },
+      ],
+    });
+    expect(result.state.remedyCommand).toBeUndefined();
+    expect(delegate.invocationCount()).toBe(0);
+  });
+
+  it("keeps an expired, refreshable unified session as soft expiry with no delegate or remedy", async () => {
+    writeUnifiedAuth({
+      file: useCliOwnedStore(),
+      sessionExpiresAt: "2020-01-01T00:00:00Z",
+    });
+    const delegate = stubGrokCli();
+    stubCursorDashboard({ status: 401 });
+
+    const result = await fetchQuota({
+      allowKeychainPrompt: false,
+      refreshCredentials: true,
+    });
+
+    expect(result).toMatchObject({
+      state: {
+        status: "unavailable",
+        authStatus: "expired_refreshable",
+        error: "Grok access token expired",
+      },
+    });
+    expect(result.state.sourcesTried).not.toContain("grok-cli-refresh");
+    expect(result.state.remedyCommand).toBeUndefined();
+    expect(delegate.invocationCount()).toBe(0);
+  });
+
+  it("serves only a unified snapshot as stale fallback after a transient dashboard failure", async () => {
+    writeUnifiedAuth();
+    stubCursorDashboard({ status: 503 });
+    const unifiedSnapshot: ProviderQuota = {
+      ...cachedGrok("web"),
+      label: "Grok Build",
+      source: "api",
+      plan: "Super",
+      windows: [
+        {
+          id: "grok_bot",
+          label: "Grok Bot",
+          kind: "weekly",
+          percentUsed: 10,
+          percentRemaining: 90,
+          resetsAt: new Date(Date.now() + 60 * 60 * 1_000).toISOString(),
+        },
+      ],
+      state: {
+        status: "fresh",
+        stale: false,
+        refreshedAt: "2026-12-07T00:00:00.000Z",
+        sourcesTried: ["grok-build", "pi:xai"],
+      },
+    };
+    writeCachedProviders([unifiedSnapshot]);
+
+    const result = await fetchQuota({
+      allowKeychainPrompt: false,
+      refreshCredentials: false,
+    });
+
+    expect(result).toMatchObject({
+      source: "cache",
+      plan: "Super",
+      windows: [{ id: "grok_bot", percentRemaining: 90 }],
+      state: {
+        status: "stale",
+        authStatus: "usable",
+        error: "Grok quota unavailable",
+      },
+    });
+  });
+
+  it("never serves a consumer or legacy snapshot for the unified login", async () => {
+    writeUnifiedAuth();
+    stubCursorDashboard({ status: 503 });
+
+    for (const source of ["web", "api"] as const) {
+      writeCachedProviders([cachedGrok(source)]);
+      const result = await fetchQuota({
+        allowKeychainPrompt: false,
+        refreshCredentials: false,
+      });
+      expect(result).toMatchObject({
+        windows: [],
+        state: { status: "error", authStatus: "usable" },
+      });
+    }
+  });
+
+  it("keeps the x.ai path when no unified session is stored", async () => {
+    writeAuth({
+      "https://auth.x.ai::fixture-client": {
+        key: "oidc-session-key",
+        auth_mode: "oidc",
+        expires_at: "2035-01-01T00:00:00.000Z",
+      },
+    });
+    const fetchMock = stubSuccessfulFetch();
+
+    const result = await fetchQuota({
+      allowKeychainPrompt: false,
+      refreshCredentials: false,
+    });
+
+    expect(result).toMatchObject({ label: "Grok", source: "web" });
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      CONSUMER_QUOTA_URL,
+    ]);
+  });
+});
+
 async function captureCli(argv: string[]): Promise<string> {
   const chunks: string[] = [];
   await main({
