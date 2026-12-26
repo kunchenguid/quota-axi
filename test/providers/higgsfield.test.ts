@@ -14,7 +14,7 @@ import {
   normalizeHiggsfieldQuota,
 } from "../../src/providers/higgsfield.js";
 import { renderQuotaToon } from "../../src/render.js";
-import type { ProviderQuota } from "../../src/types.js";
+import { SELECTION_SCALAR_KEY, type ProviderQuota } from "../../src/types.js";
 
 const OPTIONS = { allowKeychainPrompt: false, refreshCredentials: false };
 const GENERATED_AT = "2026-09-21T12:00:00.000Z";
@@ -996,7 +996,8 @@ describe("Higgsfield CLI quota provider", () => {
       status: "known",
       effectivePercentRemaining: 100,
       boundedBy: ["credits"],
-      runway: { status: "unknown", unmeasurableWindowIds: ["credits"] },
+      selection: { status: "known", [SELECTION_SCALAR_KEY]: 1 },
+      runway: { status: "through_reset", projectionConfidence: "early" },
     });
 
     expect(

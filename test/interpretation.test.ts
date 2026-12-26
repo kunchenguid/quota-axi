@@ -1604,7 +1604,14 @@ describe("per-scope selection signal", () => {
     const claudeGpt = result.quotaSemantics?.effectiveAvailability.find(
       (item) => item.scope === "claude_gpt",
     );
-    expect(claudeGpt?.selection).toEqual({ status: "unknown" });
+    expect(claudeGpt?.selection).toEqual({
+      status: "known",
+      [SELECTION_SCALAR_KEY]: 1,
+    });
+    expect(claudeGpt?.runway).toEqual({
+      status: "through_reset",
+      projectionConfidence: "early",
+    });
 
     // A legacy cached snapshot carrying a 1970 epoch sentinel on an unused
     // sibling scope must not mark the whole agy provider stale either.
@@ -1653,6 +1660,56 @@ describe("per-scope selection signal", () => {
     expect(
       usedResult.quotaSemantics?.effectiveAvailability[0]?.selection,
     ).toEqual({ status: "unknown", unmeasurableWindowIds: ["gemini_5h"] });
+  });
+
+  it("reports an untouched agy claude_gpt scope as spendPriority 1 and through_reset early without blocks runway", () => {
+    const result = withQuotaSemantics(
+      provider("agy", [
+        window("gemini_5h", "session", 95, {
+          windowSeconds: FIVE_HOURS_SECONDS,
+          resetsAt: offsetFromGeneratedAt(9_000),
+        }),
+        window("gemini_weekly", "weekly", 90, {
+          windowSeconds: WEEK_SECONDS,
+          resetsAt: offsetFromGeneratedAt(3 * 24 * 60 * 60),
+        }),
+        window("claude_gpt_5h", "session", 100, {
+          percentUsed: 0,
+          windowSeconds: FIVE_HOURS_SECONDS,
+        }),
+        window("claude_gpt_weekly", "weekly", 100, {
+          percentUsed: 0,
+          windowSeconds: WEEK_SECONDS,
+        }),
+      ]),
+      GENERATED_AT,
+    );
+
+    const claudeGpt = result.quotaSemantics?.effectiveAvailability.find(
+      (item) => item.scope === "claude_gpt",
+    );
+    expect(claudeGpt?.status).toBe("known");
+    expect(claudeGpt?.effectivePercentRemaining).toBe(100);
+    expect(claudeGpt?.selection).toEqual({
+      status: "known",
+      [SELECTION_SCALAR_KEY]: 1,
+    });
+    expect(claudeGpt?.runway).toEqual({
+      status: "through_reset",
+      projectionConfidence: "early",
+    });
+
+    const toon = renderQuotaToon(
+      { generatedAt: GENERATED_AT, schemaVersion: 5, providers: [result] },
+      "quota-axi",
+      false,
+    );
+    expect(toon).not.toContain(
+      "claude_gpt_5h + claude_gpt_weekly blocks runway",
+    );
+    expect(toon).toContain(
+      "agy,claude_gpt,100,1,through_reset,early,claude_gpt_5h + claude_gpt_weekly,unknown",
+    );
   });
 
   it("bounds Higgsfield credits at included_credits and does not invent a model lane", () => {
