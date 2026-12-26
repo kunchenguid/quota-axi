@@ -2356,6 +2356,61 @@ describe("default TOON decision blocks", () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it.skipIf(process.platform === "win32")(
+    "keeps a provider that only another device has set up",
+    async () => {
+      stubEveryProvider((id) => notSetUpQuota(id));
+      tempDir = mkdtempSync(join(tmpdir(), "quota-axi-devices-"));
+      const remote = {
+        schemaVersion: 5,
+        providers: [
+          freshZaiQuota(),
+          { ...notSetUpQuota("grok"), notSetUp: true },
+        ],
+      };
+      writeFileSync(join(tempDir, "remote.json"), JSON.stringify(remote));
+      writeFileSync(
+        join(tempDir, "ssh"),
+        `#!/bin/sh\ncat "${join(tempDir, "remote.json")}"\n`,
+        { mode: 0o755 },
+      );
+      mkdirSync(join(tempDir, "quota-axi"));
+      writeFileSync(
+        join(tempDir, "quota-axi", "config.json"),
+        JSON.stringify({
+          localLabel: "Laptop",
+          remotes: [{ label: "Desktop", ssh: "desktop" }],
+        }),
+      );
+      vi.stubEnv("XDG_CONFIG_HOME", tempDir);
+      vi.stubEnv("PATH", `${tempDir}:${process.env.PATH}`);
+      try {
+        const output = await capture([]);
+        const rows = [
+          ...toonRows(output, "quota"),
+          ...toonRows(output, "attention"),
+        ];
+
+        expect(rows.length).toBeGreaterThan(0);
+        expect(new Set(rows.map((row) => `${row[0]} ${row[1]}`))).toEqual(
+          new Set(["zai Desktop"]),
+        );
+        expect(output).toContain(
+          `${Object.keys(PROVIDERS).length - 1} providers not set up are omitted`,
+        );
+
+        const count = `${Object.keys(PROVIDERS).length + 1} not set up`;
+        const folded = await capture(["--tui", "--once"]);
+        expect(folded).toContain(count);
+        expect(folded).toContain("grok (Laptop)");
+        expect(folded).toContain("grok (Desktop)");
+        expect(await capture(["--tui", "--once", "--all"])).toContain(count);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it("marks absent lanes notSetUp in JSON and still lists every provider", async () => {
     stubNotSetUpFleet();
 
