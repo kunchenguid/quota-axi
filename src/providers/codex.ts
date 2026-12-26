@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import {
   retireCodexAccount,
   retireCachedSlot,
+  codexStoredAccountId,
   readCachedCodexProvider,
   readCachedProvider,
   stampCodexStoredAccountId,
@@ -107,6 +108,23 @@ type CodexAttemptCredential = {
   source: ProviderQuota["source"];
   credentials: CodexCredentials;
 };
+
+/**
+ * The endpoint refused the selected home's login in this run. `accountId` is
+ * the account that login stores.
+ */
+type CodexHomeRefusal = { accountId?: string; tokenExpired?: true };
+
+/** `readingAccountId` is the account the shown reading belongs to. */
+function codexSignInFallback(
+  { accountId, tokenExpired }: CodexHomeRefusal,
+  readingAccountId: string | undefined,
+): NonNullable<ProviderQuota["state"]["signInFallback"]> {
+  return {
+    sameAccount: accountId !== undefined && accountId === readingAccountId,
+    ...(tokenExpired ? { tokenExpired } : {}),
+  };
+}
 
 type NormalizedCodexQuota = {
   plan?: string;
@@ -790,6 +808,12 @@ async function fetchQuotaWithDependencies(
     );
   }
   const nativeCredentialRejected = oauthSelection.outcome === "all_rejected";
+  const homeRefusal: CodexHomeRefusal | undefined = nativeCredentialRejected
+    ? {
+        accountId: nativeAccountId,
+        ...(oauthSelection.refreshable ? { tokenExpired: true } : {}),
+      }
+    : undefined;
   if (oauthSelection.outcome === "all_rejected") {
     finalError = oauthSelection.refreshable
       ? CODEX_ACCESS_TOKEN_EXPIRED
@@ -854,28 +878,42 @@ async function fetchQuotaWithDependencies(
       }
     }
 
+    const markFallback = (report: ProviderQuota): ProviderQuota => {
+      if (homeRefusal) {
+        report.state.signInFallback = codexSignInFallback(
+          homeRefusal,
+          piAccountId,
+        );
+      }
+      return report;
+    };
+
     piCredentialTried = piCandidates.length > 0;
     const piSelection = await selectCredential(piCandidates, (candidate) =>
       attemptCodexCandidate(candidate.credential),
     );
     appendSelectionAttempts(attempts, piSelection);
     if (piSelection.outcome === "quota") {
-      return codexSuccessReport(
-        piSelection.result!,
-        PI_CODEX_CREDENTIAL_SOURCE,
-        attempts,
-        piAccountId,
+      return markFallback(
+        codexSuccessReport(
+          piSelection.result!,
+          PI_CODEX_CREDENTIAL_SOURCE,
+          attempts,
+          piAccountId,
+        ),
       );
     }
     if (piSelection.outcome === "transient") {
       // The Pi entry is this reading's source; a rejected native login is not.
-      return codexFailureReport(
-        piSelection.transientError ?? finalError,
-        piSelection.retryAfter,
-        attempts,
-        PI_CODEX_CREDENTIAL_SOURCE,
-        laneCacheKey,
-        piAccountId ? [piAccountId] : [],
+      return markFallback(
+        codexFailureReport(
+          piSelection.transientError ?? finalError,
+          piSelection.retryAfter,
+          attempts,
+          PI_CODEX_CREDENTIAL_SOURCE,
+          laneCacheKey,
+          piAccountId ? [piAccountId] : [],
+        ),
       );
     }
     if (piSelection.outcome === "all_rejected") {
@@ -935,6 +973,7 @@ async function fetchQuotaWithDependencies(
     oauthCandidates.length === 0 && piCredentialTried
       ? PI_CODEX_BUILTIN_ID
       : CODEX_HOME_ACCOUNT_KEY,
+    homeRefusal,
   );
 }
 
@@ -1030,7 +1069,9 @@ function codexSuccessReport(
  * still store, so a snapshot without a matching stored identity is not served
  * back as this account's stale windows. `credentialKey` is the key of the
  * credential this failed reading speaks for; a stale reading instead names the
- * key of the credential that produced its cached snapshot.
+ * key of the credential that produced its cached snapshot. A cached Pi
+ * reading carries `signInFallback` only with `homeRefusal`, this run's own
+ * verdict on the home login, and the marker is computed from it.
  */
 function codexFailureReport(
   error: string,
@@ -1040,6 +1081,7 @@ function codexFailureReport(
   accountKey?: string,
   accountIds: readonly string[] = [],
   credentialKey = codexCredentialKey(source) ?? CODEX_HOME_ACCOUNT_KEY,
+  homeRefusal?: CodexHomeRefusal,
 ): ProviderQuota {
   const softExpiry = error === CODEX_ACCESS_TOKEN_EXPIRED;
   if (error === CODEX_SIGN_IN_REQUIRED && accountIds.length > 0) {
@@ -1060,14 +1102,24 @@ function codexFailureReport(
       retire: () => retireCodexAccount(accountIds),
     },
   );
-  if (stale) {
+  if (cached && stale) {
+    const state = { ...stale.state };
+    delete state.signInFallback;
     return {
       ...stale,
       state: {
-        ...stale.state,
+        ...state,
+        ...(homeRefusal && cached.source?.startsWith("pi:")
+          ? {
+              signInFallback: codexSignInFallback(
+                homeRefusal,
+                codexStoredAccountId(cached),
+              ),
+            }
+          : {}),
         ...(softExpiry ? { authStatus: "expired_refreshable" as const } : {}),
       },
-      accountKeys: [codexCredentialKey(cached?.source) ?? credentialKey],
+      accountKeys: [codexCredentialKey(cached.source) ?? credentialKey],
     };
   }
   const failureStatus = retryAfter
