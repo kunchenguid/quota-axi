@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.77](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.76...quota-axi-v0.1.77) (2026-12-25)
+
+
+### Features
+
+* **claude:** allow reporting only listed profiles ([#443](https://github.com/kunchenguid/quota-axi/issues/443)) ([e328057](https://github.com/kunchenguid/quota-axi/commit/e3280576725dbe18965a6ec7cf18f6eb4c570071))
+
 ## [0.1.76](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.75...quota-axi-v0.1.76) (2026-12-25)
 
 
