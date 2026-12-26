@@ -1,14 +1,14 @@
-import { chmodSync, existsSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   cursorCliKeychainAccessMarkerPath,
-  ensurePrivateParent,
+  hasKeychainAccessMarker,
+  keychainItemModificationDate,
   readJsonFileResult,
+  writeKeychainAccessMarkerBestEffort,
 } from "../lib/fs.js";
 import { execFileText } from "../lib/process.js";
 import type { AuthSourceReport, ProviderOptions } from "../types.js";
-import { traceInput } from "../lib/input-trace.js";
 
 /**
  * The Cursor CLI (`cursor-agent`) keeps sign-in identity in a plain
@@ -51,6 +51,10 @@ type IdentityResult =
   | { status: "invalid"; error: string };
 
 type KeychainItemPresence = "present" | "missing" | "unknown";
+type KeychainItem = {
+  status: KeychainItemPresence;
+  itemModifiedAt?: string;
+};
 
 /** The Cursor CLI token store is the macOS Keychain or Linux auth file. */
 export function isCursorCliSourceSupported(): boolean {
@@ -98,13 +102,25 @@ export async function readCursorCliCredentialState(
   }
 
   const { identity } = identityResult;
+  const item = await readKeychainItem();
+  if (item.status !== "present") {
+    if (options.allowKeychainPrompt && !presenceOnly)
+      return readKeychainAccessToken(path, identity, undefined);
+    return skippedKeychainState(path, item.status);
+  }
   if (
     presenceOnly ||
-    !(options.allowKeychainPrompt || hasKeychainAccessMarker(identity))
+    !(
+      options.allowKeychainPrompt ||
+      hasKeychainAccessMarker(
+        cursorCliKeychainAccessMarkerPath(markerKey(identity)),
+        item.itemModifiedAt,
+      )
+    )
   ) {
-    return skippedKeychainState(path, await readKeychainItemPresence());
+    return skippedKeychainState(path, item.status);
   }
-  return readKeychainAccessToken(path, identity);
+  return readKeychainAccessToken(path, identity, item.itemModifiedAt);
 }
 
 function readLinuxAuthFileCredentialState(
@@ -158,6 +174,7 @@ export function readCursorCliIdentity(path: string): IdentityResult {
 async function readKeychainAccessToken(
   path: string,
   identity: CursorCliIdentity,
+  itemModifiedAt: string | undefined,
 ): Promise<CursorCliCredentialState> {
   let secret: string;
   try {
@@ -176,7 +193,10 @@ async function readKeychainAccessToken(
   } catch (error) {
     return keychainFailureState(path, error);
   }
-  writeKeychainAccessMarkerBestEffort(identity);
+  writeKeychainAccessMarkerBestEffort(
+    cursorCliKeychainAccessMarkerPath(markerKey(identity)),
+    itemModifiedAt,
+  );
   const accessToken = secret.trim();
   if (accessToken.length === 0) {
     return {
@@ -204,9 +224,9 @@ async function readKeychainAccessToken(
 }
 
 /** Presence check only: no `-w`, so it never prompts and never reads a value. */
-async function readKeychainItemPresence(): Promise<KeychainItemPresence> {
+async function readKeychainItem(): Promise<KeychainItem> {
   try {
-    await execFileText(
+    const attributes = await execFileText(
       "security",
       [
         "find-generic-password",
@@ -217,9 +237,12 @@ async function readKeychainItemPresence(): Promise<KeychainItemPresence> {
       ],
       KEYCHAIN_PRESENCE_TIMEOUT_MS,
     );
-    return "present";
+    return {
+      status: "present",
+      itemModifiedAt: keychainItemModificationDate(attributes),
+    };
   } catch (error) {
-    return isKeychainItemNotFound(error) ? "missing" : "unknown";
+    return { status: isKeychainItemNotFound(error) ? "missing" : "unknown" };
   }
 }
 
@@ -285,29 +308,6 @@ function missingState(
     status: "missing",
     source: { source, path, status: "missing" },
   };
-}
-
-function hasKeychainAccessMarker(identity: CursorCliIdentity): boolean {
-  const marker = cursorCliKeychainAccessMarkerPath(markerKey(identity));
-  traceInput(marker);
-  return existsSync(marker);
-}
-
-function writeKeychainAccessMarkerBestEffort(
-  identity: CursorCliIdentity,
-): void {
-  try {
-    const file = cursorCliKeychainAccessMarkerPath(markerKey(identity));
-    if (existsSync(file)) return;
-    ensurePrivateParent(file);
-    const temp = `${file}.${process.pid}.tmp`;
-    writeFileSync(temp, "granted\n", { mode: 0o600 });
-    chmodSync(temp, 0o600);
-    renameSync(temp, file);
-    chmodSync(file, 0o600);
-  } catch {
-    return;
-  }
 }
 
 /** Scopes the grant to the signed-in CLI account, never storing its raw value. */
