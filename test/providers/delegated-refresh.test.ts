@@ -566,6 +566,70 @@ describe.skipIf(process.platform === "win32")(
       expect(result.state.sourcesTried).not.toContain("claude-cli-refresh");
     });
 
+    it("recovers after usage returns 429 and profile confirms expiry", async () => {
+      writeExpiredClaudeCredential();
+      const cli = stubClaudeCli({ rotateTo: "rotated-access-token" });
+      const { mock } = stubBearerAwareFetch("rotated-access-token");
+      mock.mockResolvedValueOnce(new Response(null, { status: 429 }));
+
+      const { fetchQuota } = await import("../../src/providers/claude.js");
+      const result = await fetchQuota({
+        allowKeychainPrompt: false,
+        refreshCredentials: true,
+      });
+
+      expect(mock.mock.calls.map(([url]) => url)).toEqual([
+        USAGE_URL,
+        PROFILE_URL,
+        USAGE_URL,
+        PROFILE_URL,
+      ]);
+      expect(cli.invocationCount()).toBe(1);
+      expect(result.attempts).toContainEqual({
+        source: "claude-cli-refresh",
+        status: "success",
+      });
+      expect(result.state.status).toBe("fresh");
+    });
+
+    it("stands down for a live Claude process even after profile confirms expiry", async () => {
+      withRunningProcesses("/usr/local/bin/claude");
+      writeExpiredClaudeCredential();
+      const cli = stubClaudeCli({ rotateTo: "rotated-access-token" });
+      const { mock } = stubBearerAwareFetch("rotated-access-token");
+      mock.mockResolvedValueOnce(new Response(null, { status: 429 }));
+
+      const { fetchQuota } = await import("../../src/providers/claude.js");
+      const result = await fetchQuota({
+        allowKeychainPrompt: false,
+        refreshCredentials: true,
+      });
+
+      expect(cli.invocationCount()).toBe(0);
+      expect(result.attempts).toContainEqual({
+        source: "claude-cli-refresh",
+        status: "skipped",
+        error: "refresh_live_vendor_process",
+      });
+    });
+
+    it("does not delegate when both usage and profile return 429", async () => {
+      writeExpiredClaudeCredential();
+      const cli = stubClaudeCli({ rotateTo: "rotated-access-token" });
+      const fetchMock = vi.fn(async () => new Response(null, { status: 429 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const { fetchQuota } = await import("../../src/providers/claude.js");
+      const result = await fetchQuota({
+        allowKeychainPrompt: false,
+        refreshCredentials: true,
+      });
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(result.state.status).toBe("rate_limited");
+      expect(cli.invocationCount()).toBe(0);
+    });
+
     it("does not delegate for a transient failure", async () => {
       writeExpiredClaudeCredential();
       const cli = stubClaudeCli({ rotateTo: "rotated-access-token" });

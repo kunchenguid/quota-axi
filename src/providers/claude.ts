@@ -1154,7 +1154,7 @@ async function attemptClaudeQuota(
     kind: "failure",
     failure,
     refreshableExpiredRejected:
-      failure === definitiveFailure &&
+      (failure === definitiveFailure || failure === confirmedExpiryFailure) &&
       failure.authStatus === "expired_refreshable",
     keychainWithheld: credentialStates.some(
       (state) =>
