@@ -87,6 +87,7 @@ beforeEach(() => {
   process.env.USER = "fixture-user";
   process.env.XDG_CACHE_HOME = join(tempDir, "cache");
   delete process.env.CLAUDE_CONFIG_DIR;
+  vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", undefined);
   process.env.PATH = join(tempDir, "empty-bin");
   process.env.PATHEXT = ".CMD;.EXE";
   process.env.CODEX_HOME = join(tempDir, ".codex");
@@ -101,6 +102,7 @@ afterEach(() => {
   vi.doUnmock("../../src/lib/process.js");
   vi.doUnmock("../../src/providers/delegated-refresh.js");
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.useRealTimers();
   if (originalPlatform)
     Object.defineProperty(process, "platform", originalPlatform);
@@ -605,6 +607,10 @@ describe.skipIf(process.platform === "win32")(
         refreshCredentials: true,
       });
 
+      expect(mock.mock.calls.map(([url]) => url)).toEqual([
+        USAGE_URL,
+        PROFILE_URL,
+      ]);
       expect(cli.invocationCount()).toBe(0);
       expect(result.attempts).toContainEqual({
         source: "claude-cli-refresh",
@@ -616,7 +622,9 @@ describe.skipIf(process.platform === "win32")(
     it("does not delegate when both usage and profile return 429", async () => {
       writeExpiredClaudeCredential();
       const cli = stubClaudeCli({ rotateTo: "rotated-access-token" });
-      const fetchMock = vi.fn(async () => new Response(null, { status: 429 }));
+      const fetchMock = vi.fn(
+        async (_url: string) => new Response(null, { status: 429 }),
+      );
       vi.stubGlobal("fetch", fetchMock);
 
       const { fetchQuota } = await import("../../src/providers/claude.js");
@@ -625,7 +633,10 @@ describe.skipIf(process.platform === "win32")(
         refreshCredentials: true,
       });
 
-      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+        USAGE_URL,
+        PROFILE_URL,
+      ]);
       expect(result.state.status).toBe("rate_limited");
       expect(cli.invocationCount()).toBe(0);
     });
