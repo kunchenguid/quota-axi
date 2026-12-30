@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { constants } from "node:fs";
 import { access, stat } from "node:fs/promises";
 import * as path from "node:path";
+import { shimInvocation } from "./windows-shim.js";
 
 export type ExecFileTextOptions = {
   maxBufferBytes?: number;
@@ -136,80 +137,6 @@ export function execFileText(
       }
     });
   });
-}
-
-function shimInvocation(
-  command: string,
-  args: string[],
-  childEnvironment?: NodeJS.ProcessEnv,
-): {
-  command: string;
-  args: string[];
-  environment?: NodeJS.ProcessEnv;
-} {
-  if (
-    process.platform !== "win32" ||
-    ![".cmd", ".bat"].includes(path.win32.extname(command).toLowerCase())
-  ) {
-    return { command, args };
-  }
-  const environment: NodeJS.ProcessEnv = {
-    ...(childEnvironment ?? process.env),
-    QUOTA_AXI_COMMAND: validateWindowsArgument(command),
-    ...Object.fromEntries(
-      args.map((argument, index) => [
-        `QUOTA_AXI_ARG_${index}`,
-        validateWindowsArgument(argument),
-      ]),
-    ),
-  };
-  const script = [
-    "$command = [Environment]::GetEnvironmentVariable('QUOTA_AXI_COMMAND')",
-    "$arguments = @(",
-    ...args.map(
-      (_, index) =>
-        `[Environment]::GetEnvironmentVariable('QUOTA_AXI_ARG_${index}')`,
-    ),
-    ")",
-    "& $command @arguments",
-    "exit $LASTEXITCODE",
-  ].join(";");
-  return {
-    command: powershellPath(),
-    args: [
-      "-NoLogo",
-      "-NoProfile",
-      "-NonInteractive",
-      "-ExecutionPolicy",
-      "Bypass",
-      "-EncodedCommand",
-      Buffer.from(script, "utf16le").toString("base64"),
-    ],
-    environment,
-  };
-}
-
-function powershellPath(): string {
-  const systemRoot = process.env.SystemRoot || process.env.WINDIR;
-  return systemRoot
-    ? path.win32.join(
-        systemRoot,
-        "System32",
-        "WindowsPowerShell",
-        "v1.0",
-        "powershell.exe",
-      )
-    : "powershell.exe";
-}
-
-function validateWindowsArgument(value: string): string {
-  for (const character of value) {
-    const codePoint = character.codePointAt(0);
-    if (codePoint !== undefined && (codePoint <= 0x1f || codePoint === 0x7f)) {
-      throw new TypeError("Windows command arguments cannot contain controls");
-    }
-  }
-  return value;
 }
 
 export async function commandExists(command: string): Promise<boolean> {
