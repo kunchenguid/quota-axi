@@ -1171,7 +1171,7 @@ quota-axi reports quota; it is not an auth app. It never mints a credential, nev
 
 Instead, when the same stored access token is expired, carries a refresh token, **and** is definitively rejected, quota-axi may run the vendor CLI's own smallest non-interactive command that already owns rotation, then re-read the store that CLI rewrote and retry the same read-only quota request once. Rotation is always the vendor's; quota-axi only reads the result. A provider gets a delegate only when that command's rotation is established from the vendor's own CLI. Leaving a provider read-only is always allowed. Route any new delegate through `src/providers/delegated-refresh.ts` rather than spawning ad hoc. `ProviderOptions.refreshCredentials` gates it: `--no-credential-refresh` turns it off, and the read-only `auth` command always passes `false`. Tests pass it explicitly so no test can spawn a vendor CLI by accident.
 
-For Claude, a usage HTTP 429 followed by an OAuth profile HTTP 401 now counts as a definitive rejection for delegation when the stored token was already expired. A 429 alone does not.
+See the [Claude provider notes](#provider-notes) for how Claude confirms expiry after a rate-limited usage request.
 
 | Provider                                                                                                                                                      | Vendor-owned recovery path        | Store the vendor rewrites                             |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ----------------------------------------------------- |
