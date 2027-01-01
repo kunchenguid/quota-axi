@@ -36,7 +36,7 @@ afterEach(() => {
   probed.length = 0;
 });
 
-describe("findCommandPath on WSL", () => {
+describe.skipIf(process.platform === "win32")("findCommandPath on WSL", () => {
   it("skips Windows drive mounts on PATH when WSL_DISTRO_NAME is set", async () => {
     const command = installFixture();
     mockLinuxWsl({ WSL_DISTRO_NAME: "Ubuntu" });
