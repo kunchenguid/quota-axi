@@ -1,6 +1,5 @@
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { spawn } from "node:child_process";
 import {
   retireCodexAccount,
   retireCachedSlot,
@@ -23,6 +22,7 @@ import {
   parseEpochOrIso,
   retryAfterToIso,
 } from "../lib/time.js";
+import { spawnPiped } from "../lib/windows-shim.js";
 import type {
   AuthProviderReport,
   AuthSourceReport,
@@ -1785,13 +1785,10 @@ async function probeCodexCli(): Promise<{
   if (binary.status === "missing") {
     throw new CodexCliUnavailableError(codexBinaryErrorMessage(binary));
   }
-  const child = spawn(
+  const child = spawnPiped(
     binary.path,
     ["-s", "read-only", "-a", "never", "app-server"],
-    {
-      stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, NO_COLOR: "1", TERM: "dumb" },
-    },
+    { ...process.env, NO_COLOR: "1", TERM: "dumb" },
   );
 
   let nextId = 1;
