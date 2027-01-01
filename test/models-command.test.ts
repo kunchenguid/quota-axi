@@ -148,6 +148,22 @@ describe("models command", () => {
   });
 
   it("joins current Codex models to the account window and keeps the bengalfox mapping", async () => {
+    const addedModels = [
+      "gpt-6.3-astra",
+      "gpt-6.2-sol",
+      "gpt-6.2-astra",
+      "gpt-6.1-sol",
+      "gpt-6.1-terra",
+      "gpt-6-astra",
+      "gpt-6-sol",
+      "gpt-6-luna",
+    ].map((id) =>
+      expect.objectContaining({
+        provider: "codex",
+        id,
+        quotaScopes: ["all_models"],
+      }),
+    );
     PROVIDERS.codex = adapter({
       provider: "codex",
       label: "Codex",
@@ -167,15 +183,7 @@ describe("models command", () => {
     const accountWide = JSON.parse(
       await capture(["models", "--provider", "codex", "--json"]),
     );
-    expect(accountWide.models).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          provider: "codex",
-          id: "gpt-6.3-astra",
-          quotaScopes: ["all_models"],
-        }),
-      ]),
-    );
+    expect(accountWide.models).toEqual(expect.arrayContaining(addedModels));
     expect(accountWide.unmatchedWindowIds).toBeUndefined();
 
     PROVIDERS.codex = adapter({
@@ -211,11 +219,7 @@ describe("models command", () => {
           id: "gpt-5.3-codex",
           quotaScopes: ["model:codex_bengalfox"],
         }),
-        expect.objectContaining({
-          provider: "codex",
-          id: "gpt-6.3-astra",
-          quotaScopes: ["all_models"],
-        }),
+        ...addedModels,
       ]),
     );
     expect(mapped.unmatchedWindowIds).toBeUndefined();
