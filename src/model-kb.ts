@@ -9,7 +9,7 @@ import type { ModelCatalog } from "./types.js";
  * or redistributing any third-party scores.
  */
 export const MODEL_CATALOG: ModelCatalog = {
-  version: "2026-10-08",
+  version: "2027-01-01",
   provenance:
     "Curated editorial intelligence buckets informed by public provider materials and leaderboards, including Artificial Analysis (https://artificialanalysis.ai/). No third-party scores are reproduced.",
   entries: [
@@ -72,6 +72,54 @@ export const MODEL_CATALOG: ModelCatalog = {
       label: "Claude Haiku 5.5",
       intelligence: "medium",
       aliases: ["claude-haiku-5.5"],
+    },
+    {
+      provider: "codex",
+      id: "gpt-6.3-astra",
+      label: "GPT-6.3-Astra",
+      intelligence: "high",
+    },
+    {
+      provider: "codex",
+      id: "gpt-6.2-sol",
+      label: "GPT-6.2-Sol",
+      intelligence: "high",
+    },
+    {
+      provider: "codex",
+      id: "gpt-6.2-astra",
+      label: "GPT-6.2-Astra",
+      intelligence: "high",
+    },
+    {
+      provider: "codex",
+      id: "gpt-6.1-sol",
+      label: "GPT-6.1-Sol",
+      intelligence: "high",
+    },
+    {
+      provider: "codex",
+      id: "gpt-6.1-terra",
+      label: "GPT-6.1 Terra",
+      intelligence: "medium",
+    },
+    {
+      provider: "codex",
+      id: "gpt-6-astra",
+      label: "GPT-6-Astra",
+      intelligence: "high",
+    },
+    {
+      provider: "codex",
+      id: "gpt-6-sol",
+      label: "GPT-6-Sol",
+      intelligence: "high",
+    },
+    {
+      provider: "codex",
+      id: "gpt-6-luna",
+      label: "GPT-6-Luna",
+      intelligence: "medium",
     },
     {
       provider: "codex",
