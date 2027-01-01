@@ -1435,6 +1435,7 @@ describe("color handling", () => {
     ["devin", [20, 130, 160]],
     ["muse", [90, 80, 210]],
     ["higgsfield", [200, 80, 20]],
+    ["nearai", [0, 150, 95]],
   ] as const)("uses a Latte accent for %s", (provider, rgb) => {
     const response: QuotaAxiResponse = {
       ...fixtureResponse(),

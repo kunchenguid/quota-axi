@@ -41,6 +41,8 @@ const originalElevenLabsProvider = PROVIDERS.elevenlabs;
 const originalDevinProvider = PROVIDERS.devin;
 const originalMuseProvider = PROVIDERS.muse;
 const originalHiggsfieldProvider = PROVIDERS.higgsfield;
+const originalNearaiProvider = PROVIDERS.nearai;
+const originalNearAiSessionFile = process.env.NEAR_AI_SESSION_FILE;
 const originalXdgCacheHome = process.env.XDG_CACHE_HOME;
 const originalClaudeConfigDir = process.env.CLAUDE_CONFIG_DIR;
 const originalCodexHome = process.env.CODEX_HOME;
@@ -75,6 +77,7 @@ afterEach(() => {
   PROVIDERS.devin = originalDevinProvider;
   PROVIDERS.muse = originalMuseProvider;
   PROVIDERS.higgsfield = originalHiggsfieldProvider;
+  PROVIDERS.nearai = originalNearaiProvider;
   vi.unstubAllGlobals();
   if (originalXdgCacheHome === undefined) delete process.env.XDG_CACHE_HOME;
   else process.env.XDG_CACHE_HOME = originalXdgCacheHome;
@@ -86,6 +89,7 @@ afterEach(() => {
   restoreEnvironment("OPENROUTER_API_KEY", originalOpenRouterApiKey);
   restoreEnvironment("PI_CODING_AGENT_DIR", originalPiCodingAgentDir);
   restoreEnvironment("MMX_CONFIG_DIR", originalMmxConfigDir);
+  restoreEnvironment("NEAR_AI_SESSION_FILE", originalNearAiSessionFile);
   restoreEnvironment("QUOTA_AXI_THEME", originalTheme);
   restoreEnvironment("COLORFGBG", originalColorFgBg);
   restoreEnvironment("FORCE_COLOR", originalForceColor);
@@ -117,6 +121,7 @@ describe("CLI flag parsing", () => {
       "devin",
       "muse",
       "higgsfield",
+      "nearai",
     ]);
   });
 
@@ -193,6 +198,7 @@ describe("CLI flag parsing", () => {
           "devin",
           "muse",
           "higgsfield",
+          "nearai",
         ],
         json: true,
         full: true,
@@ -1496,12 +1502,12 @@ describe("human report folding for providers that are not set up", () => {
     expect(output.trimEnd().split("\n").slice(-3)).toEqual([
       "  ○ not set up  cursor · copilot · grok · kimi · zai · agy · alibaba · opencode-go · commandcode",
       "                minimax · mimo · deepseek · openrouter · elevenlabs · devin · muse · higgsfield",
-      "                quota-axi auth shows where each is read",
+      "                nearai   quota-axi auth shows where each is read",
     ]);
     expect(output).not.toMatch(/╭─ ○ (agy|alibaba|commandcode) /);
 
     expect(output).toMatch(
-      /· 1 live · 0 stale · 1 needs attention · 17 not set up\n/,
+      /· 1 live · 0 stale · 1 needs attention · 18 not set up\n/,
     );
     expect(output).toContain("╭─ ● codex ");
     expect(output).toContain("╭─ ○ claude ");
@@ -1514,7 +1520,7 @@ describe("human report folding for providers that are not set up", () => {
     stubFoldFleet();
     const output = await capture(["--tui", "--once", "--all"]);
 
-    expect(output).toContain("  ○ not set up · 17\n");
+    expect(output).toContain("  ○ not set up · 18\n");
     expect(output).toContain("╭─ ○ copilot ");
     expect(output).toContain("╭─ ○ elevenlabs ");
     expect(output).toContain("╭─ ○ higgsfield ");
@@ -1580,7 +1586,7 @@ describe("human report folding for providers that are not set up", () => {
 
       process.stdin.emit("data", Buffer.from("a"));
       await settle("a hide not set up");
-      expect(lastFrame()).toContain("  ○ not set up · 17");
+      expect(lastFrame()).toContain("  ○ not set up · 18");
       expect(lastFrame()).toContain("╭─ ○ zai ");
 
       process.stdin.emit("data", Buffer.from("q"));
@@ -2256,6 +2262,7 @@ describe("default TOON decision blocks", () => {
     PROVIDERS.devin = providerWithQuota(freshDevinQuota());
     PROVIDERS.muse = providerWithQuota(emptyFreshQuota("muse", "Muse"));
     PROVIDERS.higgsfield = providerWithQuota(freshHiggsfieldQuota());
+    PROVIDERS.nearai = providerWithQuota(emptyFreshQuota("nearai", "NEAR AI"));
 
     const output = await capture([]);
     const named = new Set([
@@ -2280,6 +2287,7 @@ describe("default TOON decision blocks", () => {
       "mimo",
       "minimax",
       "muse",
+      "nearai",
       "opencode-go",
       "openrouter",
       "zai",
@@ -3493,6 +3501,7 @@ function providerWithAuth(
 function useTempCache(): void {
   tempDir = mkdtempSync(join(tmpdir(), "quota-axi-cli-cache-"));
   process.env.XDG_CACHE_HOME = tempDir;
+  process.env.NEAR_AI_SESSION_FILE = join(tempDir, "no-near-session.json");
 }
 
 function restoreEnvironment(name: string, value: string | undefined): void {

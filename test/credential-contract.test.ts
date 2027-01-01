@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { providerPresence } from "../src/lib/source-attempts.js";
 import type {
@@ -125,6 +125,7 @@ const ENV_KEYS = [
   "WINDSURF_API_SERVER_URL",
   "QUOTA_AXI_OPENCODE_GO_PI_AUTH",
   "COPILOT_HOME",
+  "NEAR_AI_SESSION_FILE",
 ] as const;
 
 const originalEnv = Object.fromEntries(
@@ -166,6 +167,7 @@ beforeEach(() => {
   delete process.env.MINIMAX_API_KEY;
   process.env.MMX_CONFIG_DIR = join(tempDir, "mmx");
   process.env.XDG_CONFIG_HOME = join(tempDir, "config");
+  process.env.NEAR_AI_SESSION_FILE = join(tempDir, "near-ai", "session.json");
   delete process.env.WINDSURF_API_KEY;
   delete process.env.WINDSURF_API_SERVER_URL;
   mkdirSync(process.env.CODEX_HOME, { recursive: true });
@@ -702,6 +704,75 @@ describe("credential source contract", { timeout: 30_000 }, () => {
    * source, and a variable holding something unusable is a credential that
    * exists and failed - never a silent absence, and never sent as a header.
    */
+  describe("nearai", () => {
+    const source = "session-file";
+
+    function writeNearSession(value: unknown): void {
+      mkdirSync(dirname(process.env.NEAR_AI_SESSION_FILE!), {
+        recursive: true,
+      });
+      writeFileSync(process.env.NEAR_AI_SESSION_FILE!, JSON.stringify(value));
+    }
+
+    it("leaves an absent session file unmarked, so nothing reads as degraded", async () => {
+      const api = stubRejectingApi();
+      const result = await readQuota("nearai");
+
+      expect(attemptsFor(result, source).length).toBeGreaterThan(0);
+      for (const attempt of attemptsFor(result, source)) {
+        expect(attempt.credentialPresent).toBeUndefined();
+      }
+      expect(result.state.status).toBe("auth_required");
+      expect(api.bearers).toEqual([]);
+    });
+
+    it.each([
+      [
+        "non-literal access token",
+        { accessToken: "$NEAR_SESSION_TOKEN", refreshToken: "rt-x" },
+      ],
+      ["missing access token", { refreshToken: "rt-x" }],
+    ])(
+      "marks a present broken session (%s) as a credential that exists and sends nothing",
+      async (_label, entry) => {
+        writeNearSession(entry);
+        const api = stubRejectingApi();
+
+        const result = await readQuota("nearai");
+        const attempts = attemptsFor(result, source);
+
+        expect(attempts.length).toBeGreaterThan(0);
+        for (const attempt of attempts) {
+          expect(attempt.credentialPresent).toBe(true);
+        }
+        expect(api.bearers).toEqual([]);
+      },
+    );
+
+    it("probes a stored-expired access token rather than skipping it and never sends rt_", async () => {
+      writeNearSession({
+        organizationId: "org-contract",
+        accessToken: "near-expired-access-probe",
+        refreshToken: "rt-contract-must-never-leave-disk",
+        expiresAt: "2020-01-01T00:00:00.000Z",
+      });
+      const api = stubRejectingApi();
+
+      const result = await readQuota("nearai");
+      expect(api.bearers).toContain("Bearer near-expired-access-probe");
+      expect(
+        api.bearers.every(
+          (b) => !b.includes("rt-contract-must-never-leave-disk"),
+        ),
+      ).toBe(true);
+      expect(result.state.authStatus).toBe("expired_refreshable");
+      expect(result.state.status).not.toBe("auth_required");
+      expect(JSON.stringify(result)).not.toContain(
+        "rt-contract-must-never-leave-disk",
+      );
+    });
+  });
+
   describe("elevenlabs", () => {
     const source = "env:ELEVENLABS_API_KEY";
 
