@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.78](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.77...quota-axi-v0.1.78) (2027-01-01)
+
+
+### Features
+
+* **models:** add the gpt-6 series Codex models to the catalog ([#448](https://github.com/kunchenguid/quota-axi/issues/448)) ([8300ae0](https://github.com/kunchenguid/quota-axi/commit/8300ae0c01fee5a5886053908bd19f794ebe3c78))
+
+
+### Bug Fixes
+
+* **codex:** start the app-server through npm's Windows shim ([#450](https://github.com/kunchenguid/quota-axi/issues/450)) ([8717300](https://github.com/kunchenguid/quota-axi/commit/87173005c2d4f05860ca92e301e59721dd351400))
+
 ## [0.1.77](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.76...quota-axi-v0.1.77) (2026-12-25)
 
 
