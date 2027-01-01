@@ -532,6 +532,111 @@ describe("opt-in Claude profile lanes", () => {
   });
 });
 
+describe("listed-only Claude profiles", () => {
+  it("keeps a sole sibling in its own cache slot and never reuses an omitted lane", async () => {
+    credential(".claude", "synthetic-personal");
+    const work = credential(".claude-work", "synthetic-work");
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-env");
+    await command(["--json"]);
+    optIn(work);
+    const both = response(await command(["--json"])).providers;
+    const workKey = both[1].accountKey;
+    vi.stubEnv("QUOTA_AXI_CLAUDE_PROFILES_ONLY", "1");
+    vi.mocked(fetch).mockClear();
+    const read = async () =>
+      response(await command(["--full", "--json", "--max-age", "90s"]))
+        .providers;
+    const listed = await read();
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({
+      accountKey: workKey,
+      accountKeys: [workKey],
+      accountLocator: { path: work, delegateEligible: false },
+    });
+    expect((await read())[0].state.reused).toBe(true);
+    expect(bearers()).toEqual(["synthetic-work"]);
+    const slots = JSON.parse(readFileSync(cacheFile(), "utf8")).providers;
+    expect(slots.map((row: ProviderQuota) => row.accountKey).sort()).toEqual(
+      [undefined, both[0].accountKey, workKey].sort(),
+    );
+    const { authCommand } = await import("../src/commands.js");
+    const auth = JSON.parse(
+      await authCommand(["--provider", "claude", "--json"], undefined),
+    );
+    expect(
+      auth.auth.map((row: { accountKey: string }) => row.accountKey),
+    ).toEqual([workKey]);
+  });
+
+  it("keeps listed order and grants only the selected store the environment token", async () => {
+    const selected = credential(".claude-team", "synthetic-team");
+    const work = credential(".claude-work", "synthetic-work");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", selected);
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "synthetic-env");
+    vi.stubEnv("QUOTA_AXI_CLAUDE_PROFILES_ONLY", "1");
+    optIn(work, selected, work);
+    const rows = response(await command(["--full", "--json"])).providers;
+    expect(rows.map((p) => p.accountLocator?.delegateEligible)).toEqual([
+      false,
+      true,
+    ]);
+    expect(bearers()).toEqual(["synthetic-work", "synthetic-env"]);
+  });
+
+  it("never delegates a refresh for a sibling when the selected store is omitted", async () => {
+    const work = credential(".claude-work", "synthetic-rejected-work", {
+      expiresAt: "2000-01-01T00:00:00.000Z",
+      refreshToken: "present",
+    });
+    optIn(work);
+    vi.stubEnv("QUOTA_AXI_CLAUDE_PROFILES_ONLY", "1");
+    const { quotaCommand } = await import("../src/commands.js");
+    const rows = response(
+      await quotaCommand(["--provider", "claude", "--json"], undefined),
+    ).providers;
+    expect(rows).toHaveLength(1);
+    expect(rows[0].state.authStatus).toBe("expired_refreshable");
+    expect(runRefreshDelegate).not.toHaveBeenCalled();
+  });
+
+  it("does not open the implicit macOS Keychain item for an explicit default directory", async () => {
+    const dir = join(home, ".claude");
+    mkdirSync(dir);
+    const explicit = await keychainService(dir);
+    const exec = mockMacKeychain(
+      new Map([
+        ["Claude Code-credentials", "synthetic-implicit"],
+        [explicit, "synthetic-explicit"],
+      ]),
+    );
+    await grant("Claude Code-credentials");
+    await grant(explicit);
+    optIn(dir);
+    vi.stubEnv("QUOTA_AXI_CLAUDE_PROFILES_ONLY", "1");
+    const rows = response(await command(["--full", "--json"])).providers;
+    expect(rows.map((row) => row.accountLocator?.keychainService)).toEqual([
+      explicit,
+    ]);
+    expect(bearers()).toEqual(["synthetic-explicit"]);
+    expect(
+      exec.mock.calls.some(([, args]) =>
+        args.includes("Claude Code-credentials"),
+      ),
+    ).toBe(false);
+  });
+
+  it("ignores the switch without a nonempty list", async () => {
+    credential(".claude", "synthetic-personal");
+    vi.stubEnv("QUOTA_AXI_CLAUDE_PROFILES_ONLY", "1");
+    for (const value of [undefined, "", delimiter]) {
+      vi.stubEnv("QUOTA_AXI_CLAUDE_PROFILES", value);
+      expect(
+        response(await command(["--json"])).providers[0].accountKeys,
+      ).toEqual(["default"]);
+    }
+  });
+});
+
 describe("Claude profile lane refresh and remedies", () => {
   const expired = "2000-01-01T00:00:00.000Z";
 

@@ -3047,6 +3047,49 @@ describe("--json tiering", () => {
   });
 });
 
+describe("providers command", () => {
+  it("lists supported ids in declaration order without inspecting any accounts", async () => {
+    const providers = Object.keys(PROVIDERS);
+    const probe = vi.fn(async () => {
+      throw new Error("listing provider ids must not probe an account");
+    });
+    for (const { id, label } of Object.values(PROVIDERS)) {
+      PROVIDERS[id] = {
+        id,
+        label,
+        discoverAccounts: probe,
+        fetchQuota: probe,
+        inspectAuth: probe,
+      };
+    }
+
+    expect(JSON.parse(await capture(["providers", "--json"]))).toEqual({
+      providers,
+    });
+    expect(JSON.parse(await capture(["--json", "providers"]))).toEqual({
+      providers,
+    });
+    expect((await capture(["providers"])).trim()).toBe(
+      `providers[${providers.length}]: ${providers.join(",")}`,
+    );
+    expect(probe).not.toHaveBeenCalled();
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("keeps a --provider value out of command routing", async () => {
+    const output = await capture(["--provider", "providers", "--json"]);
+    expect(output).toContain("unsupported provider: providers");
+    expect(process.exitCode).toBe(2);
+  });
+
+  it("rejects report flags instead of silently ignoring them", async () => {
+    const output = await capture(["providers", "--provider", "claude"]);
+    expect(output).toContain("code: VALIDATION_ERROR");
+    expect(output).toContain("quota-axi providers");
+    expect(process.exitCode).toBe(2);
+  });
+});
+
 describe("CLI plumbing via the axi SDK", () => {
   it("prints the version for -v/--version", async () => {
     for (const flag of ["-v", "--version"]) {
@@ -3058,13 +3101,17 @@ describe("CLI plumbing via the axi SDK", () => {
 
   it("prints the top-level help for --help", async () => {
     const output = await capture(["--help"]);
-    expect(output).toContain("usage: quota-axi [quota|auth|models] [flags]");
+    expect(output).toContain(
+      "usage: quota-axi [quota|auth|models|providers] [flags]",
+    );
     expect(process.exitCode).toBeUndefined();
   });
 
   it("prints the top-level help for legacy -h", async () => {
     const output = await capture(["auth", "-h"]);
-    expect(output).toContain("usage: quota-axi [quota|auth|models] [flags]");
+    expect(output).toContain(
+      "usage: quota-axi [quota|auth|models|providers] [flags]",
+    );
     expect(process.exitCode).toBeUndefined();
   });
 

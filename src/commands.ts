@@ -62,12 +62,13 @@ import {
   type TuiTheme,
 } from "./tui.js";
 import { scrollHint } from "./tui-viewport.js";
-import type {
-  AuthProviderReport,
-  ProviderId,
-  ProviderOptions,
-  ProviderQuota,
-  QuotaAxiResponse,
+import {
+  PROVIDER_IDS,
+  type AuthProviderReport,
+  type ProviderId,
+  type ProviderOptions,
+  type ProviderQuota,
+  type QuotaAxiResponse,
 } from "./types.js";
 
 export type QuotaContext = {
@@ -75,6 +76,17 @@ export type QuotaContext = {
 };
 
 const DEFAULT_REFRESH_SECONDS = 300;
+
+export function providersCommand(args: string[]) {
+  const unsupported = args.find((arg) => arg !== "--json");
+  if (unsupported !== undefined) {
+    throw new AxiError(`unknown argument: ${unsupported}`, "VALIDATION_ERROR", [
+      "Run `quota-axi providers --json` to list all supported provider IDs",
+    ]);
+  }
+  const report = { providers: PROVIDER_IDS };
+  return args.includes("--json") ? JSON.stringify(report, null, 2) : report;
+}
 
 export async function quotaCommand(
   args: string[],

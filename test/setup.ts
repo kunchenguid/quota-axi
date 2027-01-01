@@ -64,6 +64,7 @@ delete process.env.QUOTA_AXI_SNAPSHOT;
 // A host that exports its Claude profile list would otherwise turn every
 // Claude read into several lanes; profile tests opt in themselves.
 delete process.env.QUOTA_AXI_CLAUDE_PROFILES;
+delete process.env.QUOTA_AXI_CLAUDE_PROFILES_ONLY;
 // The same applies to a host that exports its Codex home list.
 delete process.env.QUOTA_AXI_CODEX_HOMES;
 // Magpie tests opt in with an explicit config file.

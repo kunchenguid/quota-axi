@@ -286,6 +286,7 @@ async function discoverClaudeAccounts(
     );
     return {
       accountKey: claudeAccountKey(profile),
+      retainAccountKey: !selected,
       locator: {
         kind: "config-dir",
         path: profile.configDir,

@@ -79,9 +79,8 @@ export async function fetchAccountQuotas(
     if (report) readings.push({ account, report });
   }
   for (const { account, report } of readings) {
-    if (accounts.length > 1) {
+    if (accounts.length > 1 || account.retainAccountKey) {
       report.accountKey = account.accountKey;
-      // A sole lane keeps the legacy keyless shape, so it names no locator.
       if (account.locator) report.accountLocator = { ...account.locator };
     }
     report.accountKeys = coveredAccountKeys(
@@ -139,7 +138,7 @@ export async function inspectAccountAuth(
       };
     }
     const { accountKeys, ...published } =
-      accounts.length === 1
+      accounts.length === 1 && !account.retainAccountKey
         ? report
         : {
             ...report,

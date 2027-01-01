@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import { findCommandPath } from "../lib/process.js";
+import { findCommandPath, otherSignalListenerCount } from "../lib/process.js";
 import type { ProviderStatus, QuotaWindow } from "../types.js";
 import { withRemaining } from "./common.js";
 
@@ -426,7 +426,7 @@ function runNativeProcess(
     const onSignal = (signal: NodeJS.Signals): void => {
       if (interrupted) return;
       interrupted = signal;
-      resumeDefaultSignal = process.listenerCount(signal) === 1;
+      resumeDefaultSignal = otherSignalListenerCount(signal) === 1;
       stop("SIGTERM");
       scheduleForceKill();
     };

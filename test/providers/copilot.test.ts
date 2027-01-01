@@ -815,6 +815,15 @@ describe("GitHub Copilot credential sources", () => {
       const originalCopilotHome = process.env.COPILOT_HOME;
       delete process.env.COPILOT_HOME;
       process.env.HOME = join(tempDir!, "home");
+      // An inherited token or host selection would bypass the native CLI.
+      for (const name of [
+        "COPILOT_GITHUB_TOKEN",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "COPILOT_GH_HOST",
+        "GH_HOST",
+      ])
+        vi.stubEnv(name, undefined);
       stubUserEndpoint({});
       try {
         // apps.json and gh are absent; the native CLI is signed in but its
@@ -833,6 +842,7 @@ describe("GitHub Copilot credential sources", () => {
         expect(gated.attempts?.[1].credentialPresent).toBeUndefined();
         expect(presence(gated)).toBe("attention");
       } finally {
+        vi.unstubAllEnvs();
         if (originalCopilotHome !== undefined)
           process.env.COPILOT_HOME = originalCopilotHome;
       }

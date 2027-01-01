@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import { realpathSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { claudeProfileLocations } from "../lib/claude-profile.js";
+import {
+  claudeListedOnly,
+  claudeProfileLocations,
+} from "../lib/claude-profile.js";
 import { claudeStoredProfileContextId } from "../lib/fs.js";
 import { traceInput } from "../lib/input-trace.js";
 
@@ -21,7 +24,8 @@ export type ClaudeProfileLane = {
  * that name the same credential store are reported once, at their first
  * position. No directory is searched for: only these candidates are read.
  *
- * The selected profile and every listed directory always get a lane, because
+ * In listed-only mode, only listed stores get lanes, in list order.
+ * Otherwise the selected profile and every listed directory get a lane, because
  * the user named them; one without a credential reports that as its own
  * reading. The default profile was not named, so it joins only on positive
  * evidence that it holds a credential: its native credential file, or (on
@@ -36,22 +40,39 @@ export async function discoverClaudeProfiles(
     siblingServices: ReadonlySet<string>,
   ) => Promise<boolean>,
 ): Promise<ClaudeProfileLane[]> {
-  const candidates: (ClaudeProfileLane & { implicit: boolean })[] = [
-    { profile: claudeProfileLocations(), selected: true, implicit: false },
-    { profile: claudeProfileLocations({}), selected: false, implicit: true },
-    ...listed.map((dir) => ({
+  const selected = claudeProfileLocations();
+  const only = claudeListedOnly();
+  const candidates: (ClaudeProfileLane & { implicit: boolean })[] = only
+    ? []
+    : [
+        { profile: selected, selected: true, implicit: false },
+        {
+          profile: claudeProfileLocations({}),
+          selected: false,
+          implicit: true,
+        },
+      ];
+  for (const dir of listed) {
+    candidates.push({
       profile: claudeProfileLocations({ CLAUDE_CONFIG_DIR: dir }),
       selected: false,
       implicit: false,
-    })),
-  ];
+    });
+  }
+  const selectedStore = only ? profileStoreIdentity(selected) : undefined;
   // A store keeps its first position, but naming it anywhere makes it explicit
   const byStore = new Map<string, (typeof candidates)[number]>();
   for (const candidate of candidates) {
     const identity = profileStoreIdentity(candidate.profile);
     const first = byStore.get(identity);
-    if (!first) byStore.set(identity, { ...candidate });
-    else first.implicit &&= candidate.implicit;
+    if (first) first.implicit &&= candidate.implicit;
+    else if (identity === selectedStore)
+      byStore.set(identity, {
+        profile: selected,
+        selected: true,
+        implicit: false,
+      });
+    else byStore.set(identity, candidate);
   }
   const unique = [...byStore.values()];
   const lanes: ClaudeProfileLane[] = [];

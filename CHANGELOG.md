@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.1.77](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.76...quota-axi-v0.1.77) (2026-12-25)
+
+
+### Features
+
+* **claude:** allow reporting only listed profiles ([#443](https://github.com/kunchenguid/quota-axi/issues/443)) ([e328057](https://github.com/kunchenguid/quota-axi/commit/e3280576725dbe18965a6ec7cf18f6eb4c570071))
+
+## [0.1.76](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.75...quota-axi-v0.1.76) (2026-12-25)
+
+
+### Bug Fixes
+
+* **lib:** bound CLI probes whose descendants outlive the timeout ([#440](https://github.com/kunchenguid/quota-axi/issues/440)) ([311418f](https://github.com/kunchenguid/quota-axi/commit/311418fbe0b2c2df9718335d2f935446ce3cc60e))
+
+## [0.1.75](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.74...quota-axi-v0.1.75) (2026-12-21)
+
+
+### Features
+
+* **cli:** add provider ID listing command ([#437](https://github.com/kunchenguid/quota-axi/issues/437)) ([8b5cbac](https://github.com/kunchenguid/quota-axi/commit/8b5cbacbf087a2c5d0ae79558ced91de39089cac))
+
+## [0.1.74](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.73...quota-axi-v0.1.74) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deps:** bump undici to 6.29.2 for four undici advisories ([#427](https://github.com/kunchenguid/quota-axi/issues/427)) ([#429](https://github.com/kunchenguid/quota-axi/issues/429)) ([c35221b](https://github.com/kunchenguid/quota-axi/commit/c35221b458d19391c308b35674521586f0c4993f))
+
 ## [0.1.73](https://github.com/kunchenguid/quota-axi/compare/quota-axi-v0.1.72...quota-axi-v0.1.73) (2026-12-10)
 
 

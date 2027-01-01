@@ -2,6 +2,7 @@ import { runAxiCli } from "axi-sdk-js";
 import {
   authCommand,
   modelsCommand,
+  providersCommand,
   quotaCommand,
   type QuotaContext,
 } from "./commands.js";
@@ -11,18 +12,19 @@ import { VERSION } from "./version.js";
 export const DESCRIPTION =
   "Report local agent-provider quota windows and model quota evidence.";
 
-export const TOP_HELP = `usage: quota-axi [quota|auth|models] [flags]
-commands[3]:
-  (none)=quota, auth, models
+export const TOP_HELP = `usage: quota-axi [quota|auth|models|providers] [flags]
+commands[4]:
+  (none)=quota, auth, models, providers
 output:
   Default TOON reports local quota evidence. Providers that are not set up are omitted and counted in one help line; --full and an explicit --provider list them. --json keeps every provider and sets notSetUp true on the absent ones. models is a deterministic data join; --sort runway is explicit opt-in ordering. --tui renders a live human terminal report instead (r refreshes, q quits); providers that are not set up fold into one line that a or --all expands.
+  providers [--json] lists all supported provider IDs in declaration order without reading credentials or quota.
   Repeated --provider flags accumulate in first-seen order: --provider zai --provider codex equals --provider zai,codex.
   --tui palette: --theme light|dark|system, else QUOTA_AXI_THEME, else dark. system follows OS appearance on each refresh; unavailable or unknown settings fall back to dark.
 notes:
   Every quota read, including each --tui refresh, may delegate an expired session's renewal to the vendor CLI that owns it. --no-credential-refresh disables delegated credential refresh; auth is always read-only.
   {"tui":{"show":"used"}} in ~/.config/quota-axi/config.json (or $XDG_CONFIG_HOME/quota-axi/config.json) makes --tui draw what each window has used instead of what is left, and {"tui":{"accountLabels":{"~/.claude-work":"work","claude-swap:<digest>":"team"}}} titles the lane with that config directory or account key claude · work or claude · team on its --tui card; neither changes TOON or JSON.
   Every read asks the vendor unless --max-age <duration> or QUOTA_AXI_MAX_AGE (the flag wins) opts into reuse: a provider's last successful reading is then served while younger than that bound and the credential selection and local credential files are unchanged, and processes starting together make one vendor read. --full ignores QUOTA_AXI_MAX_AGE, and --tui r always reads the vendor. A reused reading stays fresh and carries reused true plus its original refreshedAt. QUOTA_AXI_SNAPSHOT=<cache-format file> answers every provider from that file instead, for tests and fixtures.
-  Claude reports one lane, the profile this process selects, unless QUOTA_AXI_CLAUDE_PROFILES opts in: a path-delimiter-separated list of absolute Claude config directories (each exactly as CLAUDE_CONFIG_DIR would name it). Then the selected profile, the default profile when it holds a credential, and each listed directory become their own accountKey lanes; only the selected lane uses CLAUDE_CODE_OAUTH_TOKEN or delegated refresh, and --full --json names each lane's accountLocator. QUOTA_AXI_CLAUDE_SWAP=1 instead reports one claude-swap:<digest> lane per account the third-party claude-swap lists in \`cswap list --json\`, taking no credential from it. Failures are unavailable and never fall back to native Claude; auth and --no-credential-refresh do not run cswap.
+  Claude reports one lane, the profile this process selects, unless QUOTA_AXI_CLAUDE_PROFILES opts in: a path-delimiter-separated list of absolute Claude config directories (each exactly as CLAUDE_CONFIG_DIR would name it). Then the selected profile, the default profile when it holds a credential, and each listed directory become their own accountKey lanes; only the selected lane uses CLAUDE_CODE_OAUTH_TOKEN or delegated refresh, and --full --json names each lane's accountLocator. With a nonempty list, QUOTA_AXI_CLAUDE_PROFILES_ONLY=1 reports only listed stores in list order. If the selected store is omitted, no lane uses its environment token or refresh. QUOTA_AXI_CLAUDE_SWAP=1 instead reports one claude-swap:<digest> lane per account the third-party claude-swap lists in \`cswap list --json\`, taking no credential from it. Failures are unavailable and never fall back to native Claude; auth and --no-credential-refresh do not run cswap.
   QUOTA_AXI_CODEX_HOMES adds listed absolute Codex homes to ordinary Codex account discovery as read-only lanes with their own quota and --full --json accountLocator; unset leaves ordinary Codex discovery unchanged.
   --profile-only requires explicit CLAUDE_CONFIG_DIR or CODEX_HOME plus exactly one matching provider. It reads only that credential file: no Keychain, Pi, CLI RPC, fallback, refresh, or cache. With --full --json, non-secret account identity, source, and attempts remain visible; tokens and file contents remain excluded, and ordinary output remains redacted.
 flags[17]:
@@ -44,10 +46,18 @@ examples:
   quota-axi --no-credential-refresh
   quota-axi --json --max-age 90s
   quota-axi --tui --no-credential-refresh
+  quota-axi providers --json
   quota-axi auth
   quota-axi models --intelligence high
   quota-axi models --sort runway
 `;
+
+const commands = {
+  quota: quotaCommand,
+  auth: authCommand,
+  models: modelsCommand,
+  providers: providersCommand,
+};
 
 type MainOptions = {
   argv?: string[];
@@ -65,19 +75,13 @@ export async function main(options: MainOptions = {}): Promise<void> {
     version: VERSION,
     topLevelHelp: TOP_HELP,
     ...(options.stdout ? { stdout: options.stdout } : {}),
-    commands: {
-      quota: quotaCommand,
-      auth: authCommand,
-      models: modelsCommand,
-    },
+    commands,
     // `quota` is the implicit default command, so the bare-invocation home view
     // is never reached (see normalizeArgv); wiring it keeps the SDK contract.
     home: quotaCommand,
     resolveContext: () => ({ binPath }),
     getCommandHelp: (command) =>
-      command === "quota" || command === "auth" || command === "models"
-        ? TOP_HELP
-        : undefined,
+      Object.hasOwn(commands, command) ? TOP_HELP : undefined,
   });
 }
 
@@ -110,12 +114,7 @@ export function normalizeArgv(raw: string[]): string[] {
   if (raw.length === 1 && isTopLevelFlag(first)) {
     return raw;
   }
-  if (
-    first === "quota" ||
-    first === "auth" ||
-    first === "models" ||
-    first === "update"
-  ) {
+  if (Object.hasOwn(commands, first) || first === "update") {
     return raw;
   }
   if (first.startsWith("-")) {
@@ -154,12 +153,7 @@ function findCommand(raw: string[]): number {
       index++;
       continue;
     }
-    if (
-      arg === "quota" ||
-      arg === "auth" ||
-      arg === "models" ||
-      arg === "update"
-    ) {
+    if (Object.hasOwn(commands, arg) || arg === "update") {
       return index;
     }
   }
