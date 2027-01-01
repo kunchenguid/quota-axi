@@ -421,7 +421,7 @@ export function normalizeAgyPrintCredits(
   const root = objectValue(raw);
   const command = objectValue(root?.command);
   const name = stringValue(command?.name);
-  if (name !== "credits" && name !== "/credits") return undefined;
+  if (name !== "credits") return undefined;
   const data = objectValue(command?.data);
   const remaining = data?.remaining_credits;
   if (typeof remaining !== "number" || !Number.isFinite(remaining)) {

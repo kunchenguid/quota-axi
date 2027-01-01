@@ -1940,6 +1940,107 @@ describe("window row labels", () => {
     ]);
   });
 
+  it.each([
+    {
+      name: "model labels whose last token is not a period",
+      labels: [
+        "Claude Opus 4.6 (Thinking)",
+        "Claude Sonnet 4.6 (Thinking)",
+        "Gemini 4 Carbon (High)",
+        "Gemini 3.1 Pro (High)",
+      ],
+      expected: [
+        "claude opus 4.…",
+        "claude sonnet …",
+        "gemini 4 carbo…",
+        "gemini 3.1 pro…",
+      ],
+    },
+    {
+      name: "two named limits that share a prefix",
+      labels: [
+        "GPT-5.3-Codex-Spark session",
+        "GPT-5.3-Codex-Spark week",
+        "GPT-5.3-Codex-Mini session",
+        "GPT-5.3-Codex-Mini week",
+      ],
+      expected: [
+        "g…spark session",
+        "gpt-5.…spark wk",
+        "gp…mini session",
+        "gpt-5.3…mini wk",
+      ],
+    },
+    {
+      name: "effort variants of two models",
+      labels: [
+        "Claude Sonnet 4.6 (High)",
+        "Claude Sonnet 4.6 (Low)",
+        "Gemini 3.1 Pro (High)",
+        "Gemini 3.1 Pro (Low)",
+      ],
+      expected: [
+        "claude s…(high)",
+        "claude so…(low)",
+        "gemini 3…(high)",
+        "gemini 3.…(low)",
+      ],
+    },
+    {
+      name: "names that differ only in the middle",
+      labels: [
+        "GPT-5.3-Codex-Spark-Preview session",
+        "GPT-5.3-Codex-Mini-Preview session",
+      ],
+      expected: ["…spark… session", "…mini-… session"],
+    },
+  ])("keeps capped labels distinct for $name", ({ labels, expected }) => {
+    const windows = labels.map(
+      (label, index): QuotaWindow => ({
+        id: `w${index}`,
+        label,
+        kind: "model",
+      }),
+    );
+    const layout = windowRowLayout(windows);
+    const shown = windows.map((window) => layout.label(window));
+    expect(shown).toEqual(expected);
+    expect(new Set(shown).size).toBe(labels.length);
+    for (const label of shown) {
+      expect(displayColumns(label)).toBeLessThan(layout.labelColumn);
+    }
+  });
+
+  it("names the parent of a used-share distinctly when its label is capped", () => {
+    const provider = agyProvider();
+    const parents = ["Spark", "Mini"].map(
+      (model): QuotaWindow => ({
+        id: model,
+        label: `GPT-5.3-Codex-${model} week`,
+        kind: "model",
+        percentRemaining: 60,
+        percentUsed: 40,
+      }),
+    );
+    provider.windows = [
+      ...parents,
+      ...parents.map(
+        ({ id }): QuotaWindow => ({
+          id: `${id}-share`,
+          label: `${id} share`,
+          kind: "unknown",
+          percentUsed: 25,
+          shareOf: id,
+        }),
+      ),
+      { id: "other-5h", label: "Other 5-hour", kind: "session" },
+      { id: "another-5h", label: "Another 5-hour", kind: "session" },
+    ];
+    const lines = renderAgy(provider);
+    expect(findLine(lines, "│   spark share")).toContain("25% of gpt…spark wk");
+    expect(findLine(lines, "│   mini share")).toContain("25% of gpt-…mini wk");
+  });
+
   it("abbreviates only a trailing period token", () => {
     const label = (text: string) =>
       compactWindowLabel({ id: "w", label: text, kind: "unknown" });

@@ -871,7 +871,10 @@ function shareWindowRow(
     },
     {
       text: padEndDisplay(
-        truncate(shareCaption(window, windows, layout), captionWidth),
+        truncate(
+          shareCaption(window, windows, layout, captionWidth),
+          captionWidth,
+        ),
         captionWidth,
       ),
       style: "label",
@@ -886,13 +889,17 @@ function shareCaption(
   window: QuotaWindow,
   windows: QuotaWindow[],
   layout: WindowRowLayout,
+  width: number,
 ): string {
+  const share =
+    window.percentUsed === undefined
+      ? "share of "
+      : `${Math.round(window.percentUsed)}% of `;
   const parent = windows.find((candidate) => candidate.id === window.shareOf);
   const parentLabel = parent
-    ? layout.label(parent)
+    ? layout.label(parent, width - displayWidth(share))
     : truncate(window.shareOf ?? "", 7);
-  if (window.percentUsed === undefined) return `share of ${parentLabel}`;
-  return `${Math.round(window.percentUsed)}% of ${parentLabel}`;
+  return `${share}${parentLabel}`;
 }
 
 /**
@@ -1084,7 +1091,7 @@ export function headlineLabel(
   let windowLabel = joined;
   if (displayWidth(joined) > width) {
     const tie = names.length > 1 ? ` +${names.length - 1}` : "";
-    windowLabel = `${truncateKeepingPeriod(
+    windowLabel = `${compactHeadlineWindowName(
       names[0],
       width - displayWidth(tie),
     )}${tie}`;
@@ -1101,12 +1108,7 @@ function namesScope(label: string, scopeName: string): boolean {
   return scopeKey !== "" && squash(label).includes(scopeKey);
 }
 
-/**
- * Fit a window label to `width` keeping its trailing period token whole and
- * shortening the name before it ("gpt-pr… session"), so two periods of one
- * named window stay distinguishable. A single token falls back to truncation.
- */
-function truncateKeepingPeriod(label: string, width: number): string {
+function compactHeadlineWindowName(label: string, width: number): string {
   const safeLabel = sanitizeTerminalText(label);
   if (displayWidth(safeLabel) <= width) return safeLabel;
   const parts = safeLabel.match(/^(.*\S)\s+(\S+)$/u);
@@ -1142,8 +1144,8 @@ export function shortWindowLabel(window: QuotaWindow): string {
 }
 
 export type WindowRowLayout = {
-  /** The row label each window shows in this card. */
-  label(window: QuotaWindow): string;
+  /** The label a window shows in this card, in its row column or `width`. */
+  label(window: QuotaWindow, width?: number): string;
   /** Label column width, including the trailing space. */
   labelColumn: number;
   /** Window bar width; the label column grows only at the bars' expense. */
@@ -1157,7 +1159,7 @@ export type WindowRowLayout = {
  * the rows would be indistinguishable, so every row of that card switches to
  * its compact full label and the label column widens to fit, up to
  * MAX_WINDOW_LABEL_COLUMN, taking the width from the bars. A label past
- * that cap keeps its period and shortens its name instead.
+ * that cap is abbreviated by fitRowLabel.
  */
 export function windowRowLayout(windows: QuotaWindow[]): WindowRowLayout {
   const short = new Map(
@@ -1171,25 +1173,80 @@ export function windowRowLayout(windows: QuotaWindow[]): WindowRowLayout {
     };
   }
   const compact = new Map(
-    windows.map((window) => [window.id, compactWindowLabel(window)]),
+    windows.map((window) => [
+      window.id,
+      sanitizeTerminalText(compactWindowLabel(window)),
+    ]),
   );
-  const longest = Math.max(
-    0,
-    ...[...compact.values()].map((label) => displayWidth(label)),
-  );
+  const labels = [...compact.values()];
+  const longest = Math.max(0, ...labels.map((label) => displayWidth(label)));
   const labelColumn = Math.min(
     MAX_WINDOW_LABEL_COLUMN,
     Math.max(WINDOW_LABEL_COLUMN, longest + 1),
   );
   return {
-    label: (window) =>
-      truncateKeepingPeriod(
+    label: (window, width = labelColumn - 1) =>
+      fitRowLabel(
         compact.get(window.id) ?? compactWindowLabel(window),
-        labelColumn - 1,
+        labels,
+        width,
       ),
     labelColumn,
     barWidth: WINDOW_BAR_WIDTH - (labelColumn - WINDOW_LABEL_COLUMN),
   };
+}
+
+/** A trailing period in a compact label: "5h", "730h window", "wk", "session". */
+const ROW_LABEL_PERIOD = / (?:\d+[smhdw](?: window)?|wk|day|mo|session)$/u;
+
+/**
+ * Fit one row label to `width`, keeping a recognised trailing period whole
+ * and eliding part of the name ("gpt-pr… session"). An abbreviation that
+ * would also fit another label of the card moves the ellipsis onto what the
+ * names share and keeps what tells them apart ("gpt-5.…spark wk").
+ */
+function fitRowLabel(label: string, labels: string[], width: number): string {
+  if (displayWidth(label) <= width) return label;
+  const period = ROW_LABEL_PERIOD.exec(label)?.[0] ?? "";
+  const name = label.slice(0, label.length - period.length);
+  const room = width - displayWidth(period);
+  const tokenStarts = [...name.matchAll(/(?<=[\s-])[^\s-]/gu)].map(
+    ({ index }) => index,
+  );
+  const graphemeStarts = [...GRAPHEME_SEGMENTER.segment(name)]
+    .map(({ index }) => index)
+    .slice(1);
+  const endings = tokenStarts
+    .map((start) => name.slice(start))
+    .filter((ending) => displayWidth(ending) < room)
+    .reverse();
+  const candidates = [
+    ...["", ...endings].map(
+      (ending) => `${truncate(name, room - displayWidth(ending))}${ending}`,
+    ),
+    ...[...tokenStarts, ...graphemeStarts].map(
+      (start) => `…${truncate(name.slice(start), room - 1)}`,
+    ),
+  ].map((candidate) => `${candidate}${period}`);
+  return (
+    candidates.find(
+      (candidate) =>
+        !labels.some(
+          (other) => other !== label && abbreviates(candidate, other),
+        ),
+    ) ?? candidates[0]
+  );
+}
+
+/** Whether `short`, read with each "…" as elided text, could stand for `label`. */
+function abbreviates(short: string, label: string): boolean {
+  const parts = short.split("…");
+  return (
+    label.length > parts.join("").length &&
+    label.startsWith(parts[0]) &&
+    label.endsWith(parts[parts.length - 1]) &&
+    parts.every((part) => label.includes(part))
+  );
 }
 
 /**
