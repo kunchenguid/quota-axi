@@ -978,6 +978,10 @@ The Claude and Codex rows describe default discovery; Codex home expansion is do
 
 ### Provider notes
 
+**Command lookup on WSL**
+
+- On Linux with `WSL_DISTRO_NAME` or `WSL_INTEROP` set, looking up a command by its bare name skips `PATH` entries on Windows drive mounts (`/mnt/c` and the other single-letter drives), because each check there crosses into Windows. A command installed only on the Windows side, such as an npm shim under `/mnt/c/Users/.../AppData/Roaming/npm`, is therefore not found by name; an explicit path still works where a provider supports one.
+
 **Claude**
 
 - quota-axi mirrors Claude Code's Keychain account selector: nonempty `USER`, otherwise the operating-system username, validated against Claude Code's safe account pattern with the same `claude-code-user` fallback. Metadata discovery filters to that account, and exact presence/value reads require it plus the selected service. There is no ambiguous service-only fallback.
