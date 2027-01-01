@@ -147,6 +147,80 @@ describe("models command", () => {
     expect(json.unmatchedWindowIds).toEqual(["claude/model:unmapped"]);
   });
 
+  it("joins current Codex models to the account window and keeps the bengalfox mapping", async () => {
+    PROVIDERS.codex = adapter({
+      provider: "codex",
+      label: "Codex",
+      source: "oauth",
+      windows: [
+        {
+          id: "weekly",
+          label: "week",
+          kind: "weekly",
+          percentUsed: 5,
+          percentRemaining: 95,
+        },
+      ],
+      state: { status: "fresh", stale: false, sourcesTried: ["oauth"] },
+    });
+
+    const accountWide = JSON.parse(
+      await capture(["models", "--provider", "codex", "--json"]),
+    );
+    expect(accountWide.models).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          provider: "codex",
+          id: "gpt-6.3-astra",
+          quotaScopes: ["all_models"],
+        }),
+      ]),
+    );
+    expect(accountWide.unmatchedWindowIds).toBeUndefined();
+
+    PROVIDERS.codex = adapter({
+      provider: "codex",
+      label: "Codex",
+      source: "oauth",
+      windows: [
+        {
+          id: "weekly",
+          label: "week",
+          kind: "weekly",
+          percentUsed: 5,
+          percentRemaining: 95,
+        },
+        {
+          id: "model:codex_bengalfox",
+          label: "GPT-5.3-Codex",
+          kind: "model",
+          percentUsed: 10,
+          percentRemaining: 90,
+        },
+      ],
+      state: { status: "fresh", stale: false, sourcesTried: ["oauth"] },
+    });
+
+    const mapped = JSON.parse(
+      await capture(["models", "--provider", "codex", "--json"]),
+    );
+    expect(mapped.models).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          provider: "codex",
+          id: "gpt-5.3-codex",
+          quotaScopes: ["model:codex_bengalfox"],
+        }),
+        expect.objectContaining({
+          provider: "codex",
+          id: "gpt-6.3-astra",
+          quotaScopes: ["all_models"],
+        }),
+      ]),
+    );
+    expect(mapped.unmatchedWindowIds).toBeUndefined();
+  });
+
   it("validates Codex homes when Claude swap is enabled", async () => {
     vi.stubEnv("QUOTA_AXI_CLAUDE_SWAP", "1");
     vi.stubEnv("QUOTA_AXI_CODEX_HOMES", "relative-home");
@@ -179,7 +253,7 @@ describe("models command", () => {
     });
 
     const json = JSON.parse(await capture(["models", "--json"]));
-    expect(json.models).toHaveLength(17);
+    expect(json.models).toHaveLength(25);
     expect(process.exitCode).toBe(1);
 
     process.exitCode = undefined;
