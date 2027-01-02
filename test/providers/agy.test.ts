@@ -26,6 +26,7 @@ import {
   fetchQuota,
   fetchQuotaWithRuntime,
   inspectAuthWithRuntime,
+  normalizeAgyPrintCredits,
   normalizeAgyPrintUsage,
   normalizeAgyQuotaSummary,
   normalizeAgyUserStatus,
@@ -373,6 +374,28 @@ describe("Antigravity quota parsing", () => {
         percentRemaining: 50,
       },
     ]);
+  });
+
+  it("normalizes the agy CLI /credits print envelope", () => {
+    expect(normalizeAgyPrintCredits(creditsEnvelope(42))).toEqual({
+      remaining: 42,
+      unit: "credits",
+    });
+    expect(normalizeAgyPrintCredits(creditsEnvelope(0))).toEqual({
+      remaining: 0,
+      unit: "credits",
+    });
+    expect(normalizeAgyPrintCredits(creditsEnvelope(-1))).toBeUndefined();
+    expect(normalizeAgyPrintCredits(creditsEnvelope("42"))).toBeUndefined();
+    expect(
+      normalizeAgyPrintCredits(creditsEnvelope(Number.NaN)),
+    ).toBeUndefined();
+    expect(
+      normalizeAgyPrintCredits({
+        command: { name: "usage", data: { remaining_credits: 42 } },
+      }),
+    ).toBeUndefined();
+    expect(normalizeAgyPrintCredits(undefined)).toBeUndefined();
   });
 
   it("parses Antigravity processes and listening ports without matching prompt text", () => {
@@ -982,6 +1005,76 @@ exec node "$0-cli.js" "$@"
     expect(readCachedProvider("agy")).toBeDefined();
   });
 
+  it("reports the AI credits balance from agy CLI /credits alongside /quota", async () => {
+    const commands: string[][] = [];
+    const result = await fetchQuotaWithRuntime(
+      runtimeWith({
+        ps: "",
+        cliQuota: JSON.stringify(fixture("cli-quota.json")),
+        cliCredits: JSON.stringify(creditsEnvelope(1250)),
+        onExec(command, args) {
+          if (command === "agy") commands.push(args);
+        },
+      }),
+    );
+
+    expect(result.state.status).toBe("fresh");
+    expect(result.credits).toEqual({ remaining: 1250, unit: "credits" });
+    expect(commands).toEqual(
+      expect.arrayContaining([
+        ["-p", "/quota", "--output-format", "json"],
+        ["-p", "/credits", "--output-format", "json"],
+      ]),
+    );
+    expect(commands).toHaveLength(2);
+  });
+
+  it("reports a zero AI credits balance rather than omitting it", async () => {
+    const result = await fetchQuotaWithRuntime(
+      runtimeWith({
+        ps: "",
+        cliQuota: JSON.stringify(fixture("cli-quota.json")),
+        cliCredits: JSON.stringify(creditsEnvelope(0)),
+      }),
+    );
+
+    expect(result.credits).toEqual({ remaining: 0, unit: "credits" });
+  });
+
+  it("keeps the /quota reading when agy CLI /credits fails or is malformed", async () => {
+    for (const cliCredits of [
+      new Error("agy /credits timed out"),
+      "not json",
+      JSON.stringify({ command: { name: "credits", data: {} } }),
+    ]) {
+      const result = await fetchQuotaWithRuntime(
+        runtimeWith({
+          ps: "",
+          cliQuota: JSON.stringify(fixture("cli-quota.json")),
+          cliCredits,
+        }),
+      );
+
+      expect(result.state.status).toBe("fresh");
+      expect(result.attempts).toEqual([{ source: "cli", status: "success" }]);
+      expect(result.windows.length).toBeGreaterThan(0);
+      expect(result).not.toHaveProperty("credits");
+    }
+  });
+
+  it("does not report credits when agy CLI /quota fails", async () => {
+    const result = await fetchQuotaWithRuntime(
+      runtimeWith({
+        ps: "",
+        cliQuota: new Error("agy /quota failed"),
+        cliCredits: JSON.stringify(creditsEnvelope(500)),
+      }),
+    );
+
+    expect(result.state.status).not.toBe("fresh");
+    expect(result.credits).toBeUndefined();
+  });
+
   it("sanitizes failures from agy CLI /quota", async () => {
     const result = await fetchQuotaWithRuntime(
       runtimeWith({
@@ -1282,6 +1375,8 @@ function runtimeWith(options: {
   lsofError?: Error;
   lsofByPid?: Record<number, string | Error>;
   cliQuota?: string | Error;
+  /** Answers `agy -p /credits`; unset, /credits gets the /quota answer. */
+  cliCredits?: string | Error;
   requestJson?: AgyProbeRuntime["requestJson"];
   responses?: Record<string, unknown>;
   onExec?: (
@@ -1317,6 +1412,10 @@ function runtimeWith(options: {
         (options.agyPath && command === options.agyPath)
       ) {
         if (options.agyError) throw options.agyError;
+        if (args[1] === "/credits" && options.cliCredits !== undefined) {
+          if (options.cliCredits instanceof Error) throw options.cliCredits;
+          return options.cliCredits;
+        }
         if (options.cliQuota instanceof Error) throw options.cliQuota;
         if (typeof options.cliQuota === "string") return options.cliQuota;
         return options.agyOutput ?? "";
@@ -1335,6 +1434,24 @@ function runtimeWith(options: {
       if (options.responses && key in options.responses)
         return options.responses[key];
       throw new Error(`unexpected request: ${key}`);
+    },
+  };
+}
+
+/** The `agy -p "/credits" --output-format json` envelope, as CLI 1.5.25 prints it. */
+function creditsEnvelope(remaining: unknown): unknown {
+  return {
+    conversation_id: "",
+    status: "SUCCESS",
+    response: `Remaining credits\t${String(remaining)}\n`,
+    duration_seconds: 0,
+    num_turns: 0,
+    command: {
+      name: "credits",
+      data: {
+        remaining_credits: remaining,
+        upgrade_uri: "https://antigravity.google/g1-upgrade",
+      },
     },
   };
 }

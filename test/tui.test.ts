@@ -4,16 +4,22 @@ import {
   detectTuiColorDepth,
   formatCountdown,
   renderQuotaTui,
+  compactWindowLabel,
   renderTuiHintLine,
   shortWindowLabel,
   thinBar,
+  windowRowLayout,
 } from "../src/tui.js";
 import { withQuotaSemantics } from "../src/interpretation.js";
 import { withUsageFetchFailure } from "../src/providers/usage-fetch-failure.js";
 import { providerPresence } from "../src/lib/source-attempts.js";
 import { redactedResponse } from "../src/render.js";
 import { PROVIDER_IDS } from "../src/types.js";
-import type { ProviderQuota, QuotaAxiResponse } from "../src/types.js";
+import type {
+  ProviderQuota,
+  QuotaAxiResponse,
+  QuotaWindow,
+} from "../src/types.js";
 import {
   claudeProvider,
   codexProvider,
@@ -364,7 +370,9 @@ describe("renderQuotaTui structure", () => {
       columns: 80,
       timeZone: "America/Los_Angeles",
     }).split("\n");
-    expect(findLine(lines, "85% fable week · fable")).toBeDefined();
+    expect(findLine(lines, "85% fable week")).toBeDefined();
+    expect(lines.join("\n")).not.toContain("model:");
+    expect(lines.join("\n")).not.toContain("fable week · fable");
   });
 
   it("compacts long model-window names without hiding their period", () => {
@@ -1811,5 +1819,288 @@ describe("account labels", () => {
       expect(displayColumns(line)).toBeLessThanOrEqual(120);
     }
     expect(displayColumns(title)).toBe(CARD_COLUMNS);
+  });
+});
+
+/** An Antigravity reading shaped like `agy -p /quota` plus `/credits`. */
+function agyProvider(): ProviderQuota {
+  const credits: ProviderQuota["credits"] = { remaining: 0, unit: "credits" };
+  const at = (hours: number) =>
+    new Date(Date.parse(GENERATED_AT) + hours * 3_600_000).toISOString();
+  const window = (
+    id: string,
+    label: string,
+    percentRemaining: number,
+    hours: number,
+    windowSeconds: number,
+  ): QuotaWindow => ({
+    id,
+    label,
+    kind: windowSeconds === 18_000 ? "session" : "weekly",
+    percentRemaining,
+    percentUsed: 100 - percentRemaining,
+    resetsAt: at(hours),
+    windowSeconds,
+  });
+  return withQuotaSemantics(
+    {
+      provider: "agy",
+      label: "Antigravity",
+      source: "cli",
+      windows: [
+        window("gemini_5h", "Gemini 5-hour", 0, 3, 18_000),
+        window("gemini_weekly", "Gemini weekly", 48, 161, 604_800),
+        window("claude_gpt_5h", "Claude/GPT 5-hour", 57, 4.5, 18_000),
+        window("claude_gpt_weekly", "Claude/GPT weekly", 28, 91, 604_800),
+      ],
+      credits,
+      state: {
+        status: "fresh",
+        stale: false,
+        refreshedAt: GENERATED_AT,
+        sourcesTried: ["cli"],
+      },
+    },
+    GENERATED_AT,
+  );
+}
+
+function renderAgy(provider: ProviderQuota): string[] {
+  return renderQuotaTui(
+    { generatedAt: GENERATED_AT, schemaVersion: 5, providers: [provider] },
+    { columns: 80, timeZone: "America/Los_Angeles" },
+  ).split("\n");
+}
+
+describe("window row labels", () => {
+  it("keeps 7-char short labels when every row's label is distinct", () => {
+    const claude = fixtureResponse().providers[0];
+    const layout = windowRowLayout(claude.windows);
+    expect(layout.labelColumn).toBe(8);
+    expect(claude.windows.map((window) => layout.label(window))).toEqual(
+      claude.windows.map((window) => shortWindowLabel(window)),
+    );
+  });
+
+  it("switches a card to compact full labels when short labels collide", () => {
+    const agy = agyProvider();
+    // The short labels collide: both 5-hour windows compress to "hour".
+    expect(agy.windows.map((window) => shortWindowLabel(window))).toEqual([
+      "hour",
+      "gemini…",
+      "hour",
+      "claude…",
+    ]);
+    const layout = windowRowLayout(agy.windows);
+    expect(agy.windows.map((window) => layout.label(window))).toEqual([
+      "gemini 5h",
+      "gemini wk",
+      "claude/gpt 5h",
+      "claude/gpt wk",
+    ]);
+    expect(layout.labelColumn).toBe(14);
+    expect(layout.labelColumn + layout.barWidth).toBe(8 + 22);
+  });
+
+  it("caps the widened label column and truncates labels past it", () => {
+    const layout = windowRowLayout([
+      { id: "a_5h", label: "Gemini Argon Preview 5-hour", kind: "session" },
+      { id: "b_5h", label: "Claude/GPT 5-hour", kind: "session" },
+    ]);
+    expect(layout.labelColumn).toBe(16);
+    expect(
+      layout.label({
+        id: "a_5h",
+        label: "Gemini Argon Preview 5-hour",
+        kind: "session",
+      }),
+    ).toBe("gemini argo… 5h");
+  });
+
+  it("keeps each period whole when capped labels share one long name", () => {
+    // Codex named-limit windows: both short labels compress to "spark", and
+    // right-truncation would leave both as "gpt-preview-sp…".
+    const windows: QuotaWindow[] = [
+      {
+        id: "model:codex_previewfeature:5h",
+        label: "GPT-Preview-Spark session",
+        kind: "model",
+      },
+      {
+        id: "model:codex_previewfeature:7d",
+        label: "GPT-Preview-Spark week",
+        kind: "model",
+      },
+    ];
+    const layout = windowRowLayout(windows);
+    expect(layout.labelColumn).toBe(16);
+    expect(windows.map((window) => layout.label(window))).toEqual([
+      "gpt-pr… session",
+      "gpt-preview… wk",
+    ]);
+  });
+
+  it.each([
+    {
+      name: "model labels whose last token is not a period",
+      labels: [
+        "Claude Opus 4.6 (Thinking)",
+        "Claude Sonnet 4.6 (Thinking)",
+        "Gemini 4 Carbon (High)",
+        "Gemini 3.1 Pro (High)",
+      ],
+      expected: [
+        "claude opus 4.…",
+        "claude sonnet …",
+        "gemini 4 carbo…",
+        "gemini 3.1 pro…",
+      ],
+    },
+    {
+      name: "two named limits that share a prefix",
+      labels: [
+        "GPT-5.3-Codex-Spark session",
+        "GPT-5.3-Codex-Spark week",
+        "GPT-5.3-Codex-Mini session",
+        "GPT-5.3-Codex-Mini week",
+      ],
+      expected: [
+        "g…spark session",
+        "gpt-5.…spark wk",
+        "gp…mini session",
+        "gpt-5.3…mini wk",
+      ],
+    },
+    {
+      name: "effort variants of two models",
+      labels: [
+        "Claude Sonnet 4.6 (High)",
+        "Claude Sonnet 4.6 (Low)",
+        "Gemini 3.1 Pro (High)",
+        "Gemini 3.1 Pro (Low)",
+      ],
+      expected: [
+        "claude s…(high)",
+        "claude so…(low)",
+        "gemini 3…(high)",
+        "gemini 3.…(low)",
+      ],
+    },
+    {
+      name: "names that differ only in the middle",
+      labels: [
+        "GPT-5.3-Codex-Spark-Preview session",
+        "GPT-5.3-Codex-Mini-Preview session",
+      ],
+      expected: ["…spark… session", "…mini-… session"],
+    },
+  ])("keeps capped labels distinct for $name", ({ labels, expected }) => {
+    const windows = labels.map(
+      (label, index): QuotaWindow => ({
+        id: `w${index}`,
+        label,
+        kind: "model",
+      }),
+    );
+    const layout = windowRowLayout(windows);
+    const shown = windows.map((window) => layout.label(window));
+    expect(shown).toEqual(expected);
+    expect(new Set(shown).size).toBe(labels.length);
+    for (const label of shown) {
+      expect(displayColumns(label)).toBeLessThan(layout.labelColumn);
+    }
+  });
+
+  it("names the parent of a used-share distinctly when its label is capped", () => {
+    const provider = agyProvider();
+    const parents = ["Spark", "Mini"].map(
+      (model): QuotaWindow => ({
+        id: model,
+        label: `GPT-5.3-Codex-${model} week`,
+        kind: "model",
+        percentRemaining: 60,
+        percentUsed: 40,
+      }),
+    );
+    provider.windows = [
+      ...parents,
+      ...parents.map(
+        ({ id }): QuotaWindow => ({
+          id: `${id}-share`,
+          label: `${id} share`,
+          kind: "unknown",
+          percentUsed: 25,
+          shareOf: id,
+        }),
+      ),
+      { id: "other-5h", label: "Other 5-hour", kind: "session" },
+      { id: "another-5h", label: "Another 5-hour", kind: "session" },
+    ];
+    const lines = renderAgy(provider);
+    expect(findLine(lines, "│   spark share")).toContain("25% of gpt…spark wk");
+    expect(findLine(lines, "│   mini share")).toContain("25% of gpt-…mini wk");
+  });
+
+  it("abbreviates only a trailing period token", () => {
+    const label = (text: string) =>
+      compactWindowLabel({ id: "w", label: text, kind: "unknown" });
+    expect(label("Gemini 5-hour")).toBe("gemini 5h");
+    expect(label("Claude/GPT weekly")).toBe("claude/gpt wk");
+    expect(label("Fable week")).toBe("fable wk");
+    expect(label("Team monthly")).toBe("team mo");
+    expect(label("weekly")).toBe("weekly");
+    expect(label("Weekly Gemini")).toBe("weekly gemini");
+  });
+
+  it("renders distinct Antigravity rows aligned to the card and its credits", () => {
+    const lines = renderAgy(agyProvider());
+    const rows = [
+      findLine(lines, "│   gemini 5h     "),
+      findLine(lines, "│   gemini wk     "),
+      findLine(lines, "│   claude/gpt 5h "),
+      findLine(lines, "│   claude/gpt wk "),
+    ];
+    for (const row of rows) {
+      expect(row.length).toBe(CARD_COLUMNS);
+      expect(row.endsWith("│")).toBe(true);
+    }
+    expect(rows[0]).toContain("  0%");
+    expect(rows[3]).toContain(" 28%");
+    const credits = findLine(lines, "│   credits       0 credits remaining");
+    expect(credits.length).toBe(CARD_COLUMNS);
+    expect(lines.join("\n")).not.toMatch(/│ {3}hour /u);
+  });
+
+  it("does not repeat the scope after a headline window that names it", () => {
+    const lines = renderAgy(agyProvider());
+    const headline = findLine(lines, "0% gemini 5-hour");
+    expect(headline).not.toContain("· gemini");
+  });
+
+  it("omits the credits row when the provider reports no balance", () => {
+    const provider = agyProvider();
+    delete provider.credits;
+    const lines = renderAgy(provider);
+    expect(lines.join("\n")).not.toContain("credits");
+  });
+
+  it("adds no credits row when a window already carries the credit balance", () => {
+    // Grok reports its credit pool both as a `credits` window and as the
+    // provider-level balance; the window row already states it, so the
+    // balance must not render a second time.
+    const withoutBalance = renderQuotaTui(fixtureResponse(), {
+      timeZone: "America/Los_Angeles",
+    });
+    const response = fixtureResponse();
+    const grok = response.providers.find(({ provider }) => provider === "grok");
+    expect(grok?.windows.some(({ id }) => id === "credits")).toBe(true);
+    if (!grok) return;
+    grok.credits = { remaining: 120, unit: "credits" };
+
+    const withBalance = renderQuotaTui(response, {
+      timeZone: "America/Los_Angeles",
+    });
+    expect(withBalance).not.toContain("120 credits remaining");
+    expect(withBalance).toBe(withoutBalance);
   });
 });

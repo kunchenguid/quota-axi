@@ -2,7 +2,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// Covers 1 CLI spawn of up to 60s each, so a slow spawn fails on its own bound.
+vi.setConfig({ testTimeout: 65_000 });
 
 const BUILT_CLI_ENTRYPOINT = resolve("dist/bin/quota-axi.js");
 const TRACE_REGISTER = resolve("test/fixtures/module-trace/register.mjs");

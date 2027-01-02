@@ -12,7 +12,10 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// Covers 1 CLI spawn of up to 10s each, so a slow spawn fails on its own bound.
+vi.setConfig({ testTimeout: 15_000 });
 
 const BUILT_CLI_ENTRYPOINT = resolve("dist/bin/quota-axi.js");
 let temporaryDirectories: string[] = [];

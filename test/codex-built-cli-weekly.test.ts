@@ -8,8 +8,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { QuotaAxiResponse } from "../src/types.js";
+
+// Covers 3 CLI spawns of up to 10s each, so a slow spawn fails on its own bound.
+vi.setConfig({ testTimeout: 35_000 });
 
 const BUILT_CLI_ENTRYPOINT = resolve("dist/bin/quota-axi.js");
 let temporaryDirectories: string[] = [];

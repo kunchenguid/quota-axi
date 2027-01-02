@@ -11,10 +11,13 @@ import {
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { copilotCacheContextId } from "../src/cache.js";
 import { zaiCacheContextId } from "../src/providers/zai-cache-context.js";
 import type { ProviderQuota, QuotaAxiResponse } from "../src/types.js";
+
+// Covers 2 CLI spawns of up to 30s each, so a slow spawn fails on its own bound.
+vi.setConfig({ testTimeout: 65_000, hookTimeout: 35_000 });
 
 const BUILT_CLI_ENTRYPOINT = resolve("dist/bin/quota-axi.js");
 const PROVIDERS = ["grok", "codex", "cursor", "copilot", "zai"] as const;

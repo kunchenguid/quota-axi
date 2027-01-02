@@ -11,7 +11,10 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// Covers 3 CLI spawns of up to 15s each, so a slow spawn fails on its own bound.
+vi.setConfig({ testTimeout: 50_000 });
 
 const CLI_ENTRYPOINT = resolve("bin/quota-axi.ts");
 const GLOBAL_USAGE_URL = "https://api.kimi.ai/coding/v1/usages";
