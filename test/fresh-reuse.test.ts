@@ -402,6 +402,20 @@ describe("fresh reuse", () => {
     expect(usageCalls).toBe(2);
   });
 
+  it("keeps the host's QUOTA_AXI_MAX_AGE for another device's --full read", async () => {
+    vi.stubEnv("QUOTA_AXI_ACCOUNT_LABELS", "1");
+    try {
+      await readJson("--full");
+      expect((await readJson("--full")).state.reused).toBe(true);
+      expect(usageCalls).toBe(1);
+
+      await readJson("--full", "--max-age", "0");
+      expect(usageCalls).toBe(2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("does not restamp a reused reading's age when it writes the cache", async () => {
     await readJson();
     const written = readFileSync(cacheFilePath(), "utf8");

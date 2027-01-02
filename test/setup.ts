@@ -12,6 +12,10 @@ for (const name of [
   "ALL_PROXY",
   "all_proxy",
   "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+  // A developer shell that sets the multi-device switches must not change
+  // what the fixtures expect.
+  "QUOTA_AXI_REMOTES",
+  "QUOTA_AXI_ACCOUNT_LABELS",
 ]) {
   delete process.env[name];
 }

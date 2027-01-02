@@ -9,6 +9,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  readRemoteConfig,
   readTuiAccountLabels,
   readTuiShowPreference,
   userConfigFilePath,
@@ -201,5 +202,85 @@ describe("readTuiAccountLabels", () => {
         contents,
       ).toBe(undefined);
     }
+  });
+});
+
+describe("readRemoteConfig", () => {
+  it("configures nothing without a usable remotes list", () => {
+    for (const contents of [
+      undefined,
+      "not json",
+      "{}",
+      '{"remotes":"desktop"}',
+      '{"remotes":{"label":"Desktop","ssh":"desktop"}}',
+    ]) {
+      expect(readRemoteConfig(configFile(contents)), String(contents)).toEqual({
+        localLabel: "local",
+        remotes: [],
+        invalid: [],
+      });
+    }
+  });
+
+  it("reads labelled ssh destinations and an optional local label", () => {
+    const config = readRemoteConfig(
+      configFile(
+        JSON.stringify({
+          localLabel: " Laptop ",
+          remotes: [
+            { label: "Desktop", ssh: "desktop" },
+            { label: "Server", ssh: " me@desktop.local " },
+          ],
+        }),
+      ),
+    );
+    expect(config).toEqual({
+      localLabel: "Laptop",
+      remotes: [
+        { label: "Desktop", ssh: "desktop" },
+        { label: "Server", ssh: "me@desktop.local" },
+      ],
+      invalid: [],
+    });
+  });
+
+  it("names an entry it cannot use instead of dropping it", () => {
+    const config = readRemoteConfig(
+      configFile(
+        JSON.stringify({
+          remotes: [
+            { label: "Desktop", ssh: "desktop" },
+            { label: "desktop", ssh: "other" },
+            { label: "Dash", ssh: "-oProxyCommand=x" },
+            { label: "Spaces", ssh: "a b" },
+            { label: "Typed", ssh: 7 },
+            { ssh: "nolabel" },
+            "text",
+          ],
+        }),
+      ),
+    );
+    expect(config.remotes).toEqual([{ label: "Desktop", ssh: "desktop" }]);
+    expect(config.invalid.map((entry) => entry.label)).toEqual([
+      "desktop",
+      "Dash",
+      "Spaces",
+      "Typed",
+      "remotes[5]",
+      "remotes[6]",
+    ]);
+    expect(config.invalid[0].reason).toContain("duplicate label");
+    expect(config.invalid[1].reason).toContain("ssh must be");
+    expect(config.invalid[2].reason).toContain("ssh must be");
+  });
+
+  it("never lets a remote reuse the local label", () => {
+    const config = readRemoteConfig(
+      configFile(
+        '{"localLabel":"Laptop","remotes":[{"label":"laptop","ssh":"desktop"}]}',
+      ),
+    );
+    expect(config.remotes).toEqual([]);
+    expect(config.invalid).toHaveLength(1);
   });
 });
