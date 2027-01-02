@@ -72,6 +72,7 @@ oauth_host = "https://auth.kimi.ai"
           windows: [{ id: "weekly", percentRemaining: 80 }],
           state: { status: "fresh" },
           attempts: [
+            { source: "omp:kimi-code", status: "skipped" },
             { source: "pi:kimi-coding", status: "skipped" },
             { source: "kimi-code-cli", status: "success" },
           ],
@@ -125,6 +126,7 @@ oauth_host = "https://auth.kimi.ai"
           windows: [{ id: "weekly", percentRemaining: 60 }],
           state: { status: "fresh" },
           attempts: [
+            { source: "omp:kimi-code", status: "skipped" },
             { source: "pi:kimi-coding", status: "skipped" },
             { source: "kimi-code-cli", status: "success" },
           ],
@@ -268,6 +270,7 @@ key = "oauth/kimi-code"
         {
           provider: "kimi",
           sources: [
+            { source: "omp:kimi-code", status: "missing" },
             { source: "pi:kimi-coding", status: "missing" },
             {
               source: "kimi-code-cli",
@@ -307,6 +310,7 @@ oauth_host = "https://auth.kimi.ai"
         {
           provider: "kimi",
           sources: [
+            { source: "omp:kimi-code", status: "missing" },
             { source: "pi:kimi-coding", status: "missing" },
             { source: "kimi-code-cli", status: "missing" },
           ],
@@ -738,6 +742,7 @@ key = "oauth/../../escaped"
         {
           provider: "kimi",
           sources: [
+            { source: "omp:kimi-code", status: "missing" },
             { source: "pi:kimi-coding", status: "missing" },
             {
               source: "kimi-code-cli",
@@ -930,7 +935,10 @@ oauth_host = "https://auth.kimi.ai"
           provider: "kimi",
           source: "api",
           windows: [{ id: "weekly", percentRemaining: 10 }],
-          attempts: [{ source: "pi:kimi-coding", status: "success" }],
+          attempts: [
+            { source: "omp:kimi-code", status: "skipped" },
+            { source: "pi:kimi-coding", status: "success" },
+          ],
         },
       ],
     });

@@ -43,6 +43,7 @@ describe("Kimi CLI credential inspection is read-only", () => {
         {
           provider: "kimi",
           sources: [
+            { source: "omp:kimi-code", status: "missing" },
             { source: "pi:kimi-coding", status: "missing" },
             { source: "kimi-code-cli", status: "missing" },
           ],
@@ -66,7 +67,7 @@ describe("Kimi CLI credential inspection is read-only", () => {
           source: "unavailable",
           state: {
             status: "auth_required",
-            sourcesTried: ["pi:kimi-coding", "kimi-code-cli"],
+            sourcesTried: ["omp:kimi-code", "pi:kimi-coding", "kimi-code-cli"],
           },
         },
       ],
@@ -136,9 +137,10 @@ globalThis.fetch = async (input, init) => {
           windows: [{ id: "weekly", percentRemaining: 80 }],
           state: {
             status: "fresh",
-            sourcesTried: ["pi:kimi-coding", "kimi-code-cli"],
+            sourcesTried: ["omp:kimi-code", "pi:kimi-coding", "kimi-code-cli"],
           },
           attempts: [
+            { source: "omp:kimi-code", status: "skipped" },
             { source: "pi:kimi-coding", status: "skipped" },
             { source: "kimi-code-cli", status: "success" },
           ],
@@ -170,7 +172,7 @@ globalThis.fetch = async (input, init) => {
           source: "unavailable",
           state: {
             status: "auth_required",
-            sourcesTried: ["pi:kimi-coding", "kimi-code-cli"],
+            sourcesTried: ["omp:kimi-code", "pi:kimi-coding", "kimi-code-cli"],
           },
         },
       ],
@@ -231,7 +233,7 @@ globalThis.fetch = async (input, init) => {
           windows: [{ id: "weekly", percentRemaining: 95 }],
           state: {
             status: "fresh",
-            sourcesTried: ["pi:kimi-coding"],
+            sourcesTried: ["omp:kimi-code", "pi:kimi-coding"],
           },
         },
       ],
@@ -311,9 +313,10 @@ globalThis.fetch = async (input, init) => {
           windows: [{ id: "weekly", percentRemaining: 90 }],
           state: {
             status: "fresh",
-            sourcesTried: ["pi:kimi-coding", "kimi-code-cli"],
+            sourcesTried: ["omp:kimi-code", "pi:kimi-coding", "kimi-code-cli"],
           },
           attempts: [
+            { source: "omp:kimi-code", status: "skipped" },
             { source: "pi:kimi-coding", status: "skipped" },
             { source: "kimi-code-cli", status: "success" },
           ],
