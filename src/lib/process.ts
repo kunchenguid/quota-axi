@@ -164,7 +164,18 @@ function commandPathCandidates(command: string): string[] {
   return pathValue
     .split(delimiter)
     .map((entry) => entry.replace(/^"|"$/g, "") || ".")
+    .filter((entry) => !skipWslWindowsMount(entry))
     .flatMap((entry) => executableCandidates(pathApi.join(entry, command)));
+}
+
+// WSL adds the Windows PATH to the Linux one, and every lookup under a drive
+// mount crosses into Windows. Those programs are only used by explicit path.
+function skipWslWindowsMount(entry: string): boolean {
+  return (
+    process.platform === "linux" &&
+    Boolean(process.env.WSL_DISTRO_NAME || process.env.WSL_INTEROP) &&
+    /^\/mnt\/[a-z](\/|$)/.test(entry)
+  );
 }
 
 function executableCandidates(file: string): string[] {
