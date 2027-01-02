@@ -35,7 +35,7 @@ Implemented in `src/pace.ts`:
 - **Selection Signal (`effectiveAvailability[].selection`)**:
   - Computed purely from reported figures via `summarizeEffectiveSelection` in `src/pace.ts`.
   - Published field name is centralized in `SELECTION_SCALAR_KEY` in `src/types.ts`.
-  - If any bounding window lacks usable pace data, the whole scope is deemed unmeasurable (no scalar published, `unmeasurableWindowIds` listed). A not-yet-triggered zero-use window (no `resetsAt` plus zero usage) is fully available and is excluded from the weighted mean instead of blocking; when every bounding window is untriggered the scope publishes no scalar and reports `unknown` with no `unmeasurableWindowIds`.
+  - If any bounding window lacks usable pace data, the whole scope is deemed unmeasurable (no scalar published, `unmeasurableWindowIds` listed). A not-yet-triggered zero-use window (no `resetsAt` plus zero usage) is fully available and is excluded from the weighted mean instead of blocking; when every bounding window is that untriggered zero-use shape the scope is at the `t = 0` limit and publishes `status: known` with `spendPriority: 1`, and its runway reports `through_reset` with `projectionConfidence: early`, naming no `unmeasurableWindowIds`.
   - **Data only**: quota-axi never routes, recommends, or ranks winners.
 
 ---
