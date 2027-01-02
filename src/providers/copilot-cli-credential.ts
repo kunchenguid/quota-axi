@@ -4,7 +4,10 @@ import { join, resolve } from "node:path";
 import {
   copilotCliKeychainAccessMarkerPath,
   ensurePrivateParent,
+  hasKeychainAccessMarker,
+  keychainItemModificationDate,
   readBoundedFile,
+  writeKeychainAccessMarkerBestEffort,
 } from "../lib/fs.js";
 import { execFileText } from "../lib/process.js";
 import { readWindowsGenericPassword } from "../lib/windows-credential.js";
@@ -54,8 +57,8 @@ type Dependencies = {
   readFile: typeof readBoundedFile;
   run: typeof execFileText;
   readWindows: typeof readWindowsGenericPassword;
-  hasGrant: (path: string, account: string) => boolean;
-  recordGrant: (path: string, account: string) => void;
+  hasGrant: (path: string, account: string, itemModifiedAt?: string) => boolean;
+  recordGrant: (path: string, account: string, itemModifiedAt?: string) => void;
 };
 
 type CopilotCliSelection =
@@ -73,19 +76,32 @@ type CopilotCliSelection =
     };
 
 function dependencies(overrides: Partial<Dependencies>): Dependencies {
+  const platform = overrides.platform ?? process.platform;
   return {
     environment: process.env,
-    platform: process.platform,
+    platform,
     homeDirectory: homedir,
     readFile: readBoundedFile,
     run: execFileText,
     readWindows: readWindowsGenericPassword,
-    hasGrant: (path, account) => {
+    hasGrant: (path, account, itemModifiedAt) => {
       const marker = copilotCliKeychainAccessMarkerPath(path, SERVICE, account);
-      traceInput(marker);
-      return existsSync(marker);
+      if (platform === "win32") {
+        traceInput(marker);
+        return existsSync(marker);
+      }
+      return hasKeychainAccessMarker(marker, itemModifiedAt);
     },
-    recordGrant,
+    recordGrant: (path, account, itemModifiedAt) => {
+      if (platform === "win32") {
+        recordWindowsGrant(path, account);
+        return;
+      }
+      writeKeychainAccessMarkerBestEffort(
+        copilotCliKeychainAccessMarkerPath(path, SERVICE, account),
+        itemModifiedAt,
+      );
+    },
     ...overrides,
   };
 }
@@ -209,8 +225,53 @@ export async function resolveCopilotCliCredential(
   }
   if (identity.host !== "https://github.com")
     return state("unsupported", "selected_host_unsupported");
+  const args = ["find-generic-password", "-s", SERVICE, "-a", identity.account];
+  const readFailure = (
+    error: unknown,
+    valueRead: boolean,
+  ): CopilotCliCredentialResolution => {
+    const failure = error as {
+      killed?: boolean;
+      signal?: unknown;
+      code?: unknown;
+    } | null;
+    if (failure?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+      return state("structurally_invalid", "credential_format_unsupported");
+    if (failure?.killed || failure?.signal)
+      return state("read_error", "keychain_prompt_timeout");
+    if (code(error) === 44)
+      return state("read_error", "keychain_item_unavailable");
+    return state(
+      "read_error",
+      valueRead ? "keychain_access_denied" : "keychain_presence_check_failed",
+    );
+  };
+  let itemModifiedAt: string | undefined;
+  if (deps.platform === "darwin") {
+    try {
+      const attributes = await deps.run(
+        "/usr/bin/security",
+        args,
+        5_000,
+        TOKEN_LIMIT,
+      );
+      itemModifiedAt = keychainItemModificationDate(attributes);
+    } catch (error) {
+      // An explicit prompt opt-in retains the previous direct value-read
+      // fallback, but without metadata it cannot record a reusable grant.
+      if (
+        code(error) === 44 ||
+        !options.allowKeychainPrompt ||
+        presenceOnly !== false
+      )
+        return readFailure(error, false);
+    }
+  }
   const consented =
-    options.allowKeychainPrompt || deps.hasGrant(path, identity.account);
+    options.allowKeychainPrompt ||
+    (deps.platform === "win32"
+      ? deps.hasGrant(path, identity.account)
+      : deps.hasGrant(path, identity.account, itemModifiedAt));
   // Only whether this source could have answered is wanted: a consented read
   // would, so the secret is not fetched just to be discarded.
   if (presenceOnly === "silence" && consented)
@@ -235,38 +296,17 @@ export async function resolveCopilotCliCredential(
       );
     value = result.value;
   } else {
-    const args = [
-      "find-generic-password",
-      "-s",
-      SERVICE,
-      "-a",
-      identity.account,
-    ];
+    if (!valueAllowed)
+      return state("unsupported", COPILOT_CLI_KEYCHAIN_PROMPT_REQUIRED);
     try {
       value = await deps.run(
         "/usr/bin/security",
-        valueAllowed ? [...args, "-w"] : args,
-        valueAllowed ? 60_000 : 5_000,
+        [...args, "-w"],
+        60_000,
         TOKEN_LIMIT,
       );
     } catch (error) {
-      const failure = error as {
-        killed?: boolean;
-        signal?: unknown;
-        code?: unknown;
-      } | null;
-      if (failure?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
-        return state("structurally_invalid", "credential_format_unsupported");
-      if (failure?.killed || failure?.signal)
-        return state("read_error", "keychain_prompt_timeout");
-      if (code(error) === 44)
-        return state("read_error", "keychain_item_unavailable");
-      return state(
-        "read_error",
-        valueAllowed
-          ? "keychain_access_denied"
-          : "keychain_presence_check_failed",
-      );
+      return readFailure(error, true);
     }
   }
   if (!valueAllowed)
@@ -290,7 +330,8 @@ export async function resolveCopilotCliCredential(
   } catch {
     return state("read_error", COPILOT_CLI_UNCONFIRMED_ACCOUNT);
   }
-  deps.recordGrant(path, identity.account);
+  if (deps.platform === "win32") deps.recordGrant(path, identity.account);
+  else deps.recordGrant(path, identity.account, itemModifiedAt);
   return {
     status: "resolved",
     token,
@@ -336,7 +377,7 @@ function code(error: unknown): unknown {
     : undefined;
 }
 
-function recordGrant(path: string, account: string): void {
+function recordWindowsGrant(path: string, account: string): void {
   try {
     const file = copilotCliKeychainAccessMarkerPath(path, SERVICE, account);
     if (existsSync(file)) return;

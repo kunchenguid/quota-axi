@@ -1,6 +1,6 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { annotateQuotaAdvice } from "../../src/advice.js";
 import type { ProviderQuota } from "../../src/types.js";
@@ -73,6 +73,18 @@ function writeLinuxAuthFile(accessToken = "linux-auth-token"): void {
 
 type ExecCall = { command: string; args: string[] };
 
+function keychainAttributes(modifiedAt = "20260905073405Z"): string {
+  const date = Buffer.from(`${modifiedAt}\0`).toString("hex");
+  return `keychain: "/fixture/Library/Keychains/login.keychain-db"
+version: 512
+class: "genp"
+attributes:
+    "acct"<blob>="cursor-user"
+    "mdat"<timedate>=0x${date}  "${modifiedAt}\\000"
+    "svce"<blob>="cursor-access-token"
+`;
+}
+
 /**
  * Stands in for both `sqlite3` (Cursor editor store) and `security` (Cursor CLI
  * keychain store) so every resolved service/account is inspectable.
@@ -82,6 +94,7 @@ function mockProcess(options: {
   sqliteAvailable?: boolean;
   sqliteError?: Error;
   keychainSecret?: string;
+  keychainModifiedAt?: string;
   keychainError?: Error & { code?: number; killed?: boolean };
 }): { calls: ExecCall[] } {
   const calls: ExecCall[] = [];
@@ -103,7 +116,8 @@ function mockProcess(options: {
       }
       if (command === "security") {
         if (options.keychainError) throw options.keychainError;
-        if (!args.includes("-w")) return "keychain item metadata\n";
+        if (!args.includes("-w"))
+          return keychainAttributes(options.keychainModifiedAt);
         return `${options.keychainSecret ?? FAKE_KEYCHAIN_SECRET}\n`;
       }
       throw new Error(`unexpected command ${command}`);
@@ -181,6 +195,16 @@ describe("Cursor CLI keychain credential source", () => {
     expect(result.state.status).toBe("fresh");
     expect(result.account?.email).toBe("person@example.invalid");
     expect(securityCalls(calls)).toEqual([
+      {
+        command: "security",
+        args: [
+          "find-generic-password",
+          "-a",
+          "cursor-user",
+          "-s",
+          "cursor-access-token",
+        ],
+      },
       {
         command: "security",
         args: [
@@ -321,7 +345,80 @@ describe("Cursor CLI keychain credential source", () => {
     });
 
     expect(plain.state.status).toBe("fresh");
-    expect(securityCalls(calls)[0]?.args).toContain("-w");
+    expect(securityCalls(calls).some((call) => call.args.includes("-w"))).toBe(
+      true,
+    );
+  });
+
+  it("requires a fresh grant after only the item modification date changes", async () => {
+    writeCliConfig();
+    const processOptions: Parameters<typeof mockProcess>[0] = {};
+    const { calls } = mockProcess(processOptions);
+    const fetchMock = stubCursorUsage();
+    const read = (allowKeychainPrompt: boolean) =>
+      withPlatform("darwin", async () => {
+        const { fetchQuota } = await import("../../src/providers/cursor.js");
+        return fetchQuota({
+          allowKeychainPrompt,
+          refreshCredentials: false,
+        });
+      });
+
+    expect((await read(true)).state.status).toBe("fresh");
+    processOptions.keychainModifiedAt = "20261021021800Z";
+    calls.length = 0;
+    fetchMock.mockClear();
+
+    const changed = await read(false);
+    expect(changed.attempts).toContainEqual({
+      source: "cli-keychain",
+      status: "skipped",
+      error: "keychain_prompt_required",
+      credentialPresent: true,
+    });
+    expect(securityCalls(calls)).toHaveLength(1);
+    expect(securityCalls(calls)[0].args).not.toContain("-w");
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    expect((await read(true)).state.status).toBe("fresh");
+    calls.length = 0;
+    fetchMock.mockClear();
+    const reread = await read(false);
+    expect(reread.state.status).toBe("fresh");
+    expect(securityCalls(calls).some((call) => call.args.includes("-w"))).toBe(
+      true,
+    );
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it("does not authorize a plain read with a legacy literal grant marker", async () => {
+    writeCliConfig();
+    const { calls } = mockProcess({});
+    const fetchMock = stubCursorUsage();
+    const { cursorCliKeychainAccessMarkerPath } =
+      await import("../../src/lib/fs.js");
+    const marker = cursorCliKeychainAccessMarkerPath(
+      CLI_CONFIG.authInfo.userId,
+    );
+    mkdirSync(dirname(marker), { recursive: true });
+    writeFileSync(marker, "granted\n", { mode: 0o600 });
+
+    const result = await withPlatform("darwin", async () => {
+      const { fetchQuota } = await import("../../src/providers/cursor.js");
+      return fetchQuota({
+        allowKeychainPrompt: false,
+        refreshCredentials: false,
+      });
+    });
+    expect(result.attempts).toContainEqual({
+      source: "cli-keychain",
+      status: "skipped",
+      error: "keychain_prompt_required",
+      credentialPresent: true,
+    });
+    expect(securityCalls(calls)).toHaveLength(1);
+    expect(securityCalls(calls)[0].args).not.toContain("-w");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("does not touch the keychain when no CLI sign-in is recorded", async () => {
@@ -598,8 +695,8 @@ describe("Cursor editor state.vscdb source (regression)", () => {
       });
       expect(annotated.providers[0]?.state.reason).toBeUndefined();
       expect(annotated.help).toBeUndefined();
-      expect(securityCalls(calls)).toHaveLength(1);
-      expect(securityCalls(calls)[0]?.args).toContain("-w");
+      expect(securityCalls(calls)).toHaveLength(2);
+      expect(securityCalls(calls)[1]?.args).toContain("-w");
       expect(JSON.stringify(result)).not.toContain(FAKE_KEYCHAIN_SECRET);
     },
   );

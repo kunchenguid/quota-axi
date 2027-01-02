@@ -1,9 +1,9 @@
-import { chmodSync, existsSync, renameSync, writeFileSync } from "node:fs";
 import {
-  ensurePrivateParent,
+  hasKeychainAccessMarker,
+  keychainItemModificationDate,
   museKeychainAccessMarkerPath,
+  writeKeychainAccessMarkerBestEffort,
 } from "../lib/fs.js";
-import { traceInput } from "../lib/input-trace.js";
 import { execFileText } from "../lib/process.js";
 import { usableLiteralSecret } from "../lib/secret.js";
 import type { ProviderOptions } from "../types.js";
@@ -23,8 +23,9 @@ import type { ProviderOptions } from "../types.js";
  * is checked for presence only. The value read follows the same
  * `--allow-keychain-prompt` gate as the Claude and Cursor CLI Keychain
  * sources: a plain quota call checks item presence only (no `-w`, never
- * prompts), and a successful value read records a non-secret marker so later
- * plain quota calls may reuse the existing grant. `auth` passes
+ * prompts), and a successful value read records a non-secret marker bound to
+ * the item's modification timestamp so later plain quota calls may reuse the
+ * existing grant only while that item remains unchanged. `auth` passes
  * `presenceOnly` when the flag is off so that leftover marker never triggers
  * a value read: the report only emits status, and the bundle carries the
  * minted API key.
@@ -56,6 +57,10 @@ export type MuseKeychainResolution =
   | { status: "skipped"; error: string };
 
 type KeychainItemPresence = "present" | "missing" | "unknown";
+type KeychainItem = {
+  status: KeychainItemPresence;
+  itemModifiedAt?: string;
+};
 
 export function isMuseKeychainSourceSupported(): boolean {
   return process.platform === "darwin";
@@ -64,8 +69,12 @@ export function isMuseKeychainSourceSupported(): boolean {
 /** Presence only for `auth`: never prompts and never reads the value. */
 export async function museKeychainItemPresence(): Promise<KeychainItemPresence> {
   if (!isMuseKeychainSourceSupported()) return "missing";
+  return (await readMuseKeychainItem()).status;
+}
+
+async function readMuseKeychainItem(): Promise<KeychainItem> {
   try {
-    await execFileText(
+    const attributes = await execFileText(
       "security",
       [
         "find-generic-password",
@@ -76,9 +85,12 @@ export async function museKeychainItemPresence(): Promise<KeychainItemPresence> 
       ],
       KEYCHAIN_PRESENCE_TIMEOUT_MS,
     );
-    return "present";
+    return {
+      status: "present",
+      itemModifiedAt: keychainItemModificationDate(attributes),
+    };
   } catch (error) {
-    return isKeychainItemNotFound(error) ? "missing" : "unknown";
+    return { status: isKeychainItemNotFound(error) ? "missing" : "unknown" };
   }
 }
 
@@ -87,13 +99,23 @@ export async function readMuseKeychainCredential(
   presenceOnly = false,
 ): Promise<MuseKeychainResolution> {
   if (!isMuseKeychainSourceSupported()) return { status: "absent" };
-  const presence = await museKeychainItemPresence();
-  if (presence === "missing") return { status: "absent" };
-  if (presenceOnly || !(options.allowKeychainPrompt || hasAccessMarker())) {
+  const item = await readMuseKeychainItem();
+  if (item.status === "missing") return { status: "absent" };
+  const marker = museKeychainAccessMarkerPath(
+    MUSE_KEYCHAIN_SERVICE,
+    MUSE_KEYCHAIN_ACCOUNT,
+  );
+  if (
+    presenceOnly ||
+    !(
+      options.allowKeychainPrompt ||
+      hasKeychainAccessMarker(marker, item.itemModifiedAt)
+    )
+  ) {
     return {
       status: "skipped",
       error:
-        presence === "present"
+        item.status === "present"
           ? "keychain_prompt_required"
           : "keychain_presence_check_failed",
     };
@@ -124,7 +146,7 @@ export async function readMuseKeychainCredential(
           : "keychain_access_denied",
     };
   }
-  writeAccessMarkerBestEffort();
+  writeKeychainAccessMarkerBestEffort(marker, item.itemModifiedAt);
 
   let bundle: unknown;
   try {
@@ -148,33 +170,6 @@ export async function readMuseKeychainCredential(
     credential,
     refreshable: record !== undefined && Object.hasOwn(record, "refresh_token"),
   };
-}
-
-function hasAccessMarker(): boolean {
-  const marker = museKeychainAccessMarkerPath(
-    MUSE_KEYCHAIN_SERVICE,
-    MUSE_KEYCHAIN_ACCOUNT,
-  );
-  traceInput(marker);
-  return existsSync(marker);
-}
-
-function writeAccessMarkerBestEffort(): void {
-  try {
-    const file = museKeychainAccessMarkerPath(
-      MUSE_KEYCHAIN_SERVICE,
-      MUSE_KEYCHAIN_ACCOUNT,
-    );
-    if (existsSync(file)) return;
-    ensurePrivateParent(file);
-    const temp = `${file}.${process.pid}.tmp`;
-    writeFileSync(temp, "granted\n", { mode: 0o600 });
-    chmodSync(temp, 0o600);
-    renameSync(temp, file);
-    chmodSync(file, 0o600);
-  } catch {
-    return;
-  }
 }
 
 function isKeychainItemNotFound(error: unknown): boolean {

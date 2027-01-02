@@ -23,6 +23,12 @@ let home: string;
 const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
 const now = "2026-09-15T10:00:00.000Z";
 const KEYCHAIN = "/fixture/login.keychain-db";
+const KEYCHAIN_MODIFIED_AT = "20260913010000Z";
+
+function keychainModificationDateAttribute(): string {
+  const date = Buffer.from(`${KEYCHAIN_MODIFIED_AT}\0`).toString("hex");
+  return `"mdat"<timedate>=0x${date}  "${KEYCHAIN_MODIFIED_AT}\\000"`;
+}
 
 type Identity = { account: string; organization?: string };
 
@@ -183,7 +189,7 @@ function mockMacKeychain(services: Map<string, string>) {
       return [...services.keys()]
         .map(
           (service) =>
-            `keychain: "${KEYCHAIN}"\nclass: "genp"\nattributes:\n    "acct"<blob>="fixture-user"\n    "svce"<blob>="${service}"\n`,
+            `keychain: "${KEYCHAIN}"\nclass: "genp"\nattributes:\n    "acct"<blob>="fixture-user"\n    "svce"<blob>="${service}"\n    ${keychainModificationDateAttribute()}\n`,
         )
         .join("");
     expect(args[0]).toBe("find-generic-password");
@@ -213,7 +219,10 @@ async function grant(service: string): Promise<void> {
   const { claudeKeychainAccessMarkerPath } = await import("../src/lib/fs.js");
   const marker = claudeKeychainAccessMarkerPath("fixture-user", service);
   mkdirSync(join(marker, ".."), { recursive: true });
-  writeFileSync(marker, "granted\n");
+  writeFileSync(
+    marker,
+    `${JSON.stringify({ version: 1, itemModifiedAt: KEYCHAIN_MODIFIED_AT })}\n`,
+  );
 }
 
 describe("unconfigured Claude stays one selected lane", () => {

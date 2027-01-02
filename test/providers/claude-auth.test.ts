@@ -87,6 +87,12 @@ function usePlatform(platform: NodeJS.Platform): void {
 }
 
 const fixtureKeychain = "/fixture/login.keychain-db";
+const keychainModifiedAt = "20260701000000Z";
+
+function keychainModificationDateAttribute(): string {
+  const date = Buffer.from(`${keychainModifiedAt}\0`).toString("hex");
+  return `"mdat"<timedate>=0x${date}  "${keychainModifiedAt}\\000"`;
+}
 
 function mockKeychainRead(
   read: (command: string, args: string[]) => Promise<string>,
@@ -103,7 +109,7 @@ class: "genp"
 attributes:
     "acct"<blob>="fixture-user"
     "svce"<blob>="${service}"
-    "mdat"<timedate>="20260701000000Z"
+    ${keychainModificationDateAttribute()}
 `;
     }
     return read(command, args);
@@ -905,7 +911,11 @@ describe("Claude credential-state reporting", () => {
       "Claude Code-credentials",
     );
     mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
-    writeFileSync(marker, "granted\n", { mode: 0o600 });
+    writeFileSync(
+      marker,
+      `${JSON.stringify({ version: 1, itemModifiedAt: keychainModifiedAt })}\n`,
+      { mode: 0o600 },
+    );
     const execFileText = mockKeychainRead(async () =>
       JSON.stringify({
         claudeAiOauth: {
@@ -975,7 +985,11 @@ describe("Claude credential-state reporting", () => {
       `Claude Code-credentials-${suffix}`,
     );
     mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
-    writeFileSync(marker, "granted\n", { mode: 0o600 });
+    writeFileSync(
+      marker,
+      `${JSON.stringify({ version: 1, itemModifiedAt: keychainModifiedAt })}\n`,
+      { mode: 0o600 },
+    );
     const execFileText = mockKeychainRead(
       async () =>
         JSON.stringify({
@@ -3404,7 +3418,11 @@ async function writeKeychainAccessMarker(): Promise<string> {
     "Claude Code-credentials",
   );
   mkdirSync(dirname(marker), { recursive: true, mode: 0o700 });
-  writeFileSync(marker, "granted\n", { mode: 0o600 });
+  writeFileSync(
+    marker,
+    `${JSON.stringify({ version: 1, itemModifiedAt: keychainModifiedAt })}\n`,
+    { mode: 0o600 },
+  );
   return marker;
 }
 

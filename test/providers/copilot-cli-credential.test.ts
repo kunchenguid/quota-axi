@@ -14,13 +14,27 @@ import { copilotCliKeychainAccessMarkerPath } from "../../src/lib/fs.js";
 const options = { allowKeychainPrompt: true, refreshCredentials: false };
 const token = "gho_synthetic_fixture";
 const selected = { host: "https://github.com", login: "selected-user" };
+const itemModifiedAt = "20260905073405Z";
+function keychainAttributes(): string {
+  const date = Buffer.from(`${itemModifiedAt}\0`).toString("hex");
+  return `keychain: "/fixture/Library/Keychains/login.keychain-db"
+version: 512
+class: "genp"
+attributes:
+    "acct"<blob>="https://github.com:selected-user"
+    "mdat"<timedate>=0x${date}  "${itemModifiedAt}\\000"
+    "svce"<blob>="copilot-cli"
+`;
+}
 function fixture(data: unknown = { lastLoggedInUser: selected }) {
   return {
     environment: {} as Record<string, string | undefined>,
     platform: "darwin" as NodeJS.Platform,
     homeDirectory: () => "/synthetic/home",
     readFile: vi.fn(async () => Buffer.from(JSON.stringify(data))),
-    run: vi.fn(async () => token + "\n"),
+    run: vi.fn(async (_command: string, args: string[]) =>
+      args.includes("-w") ? `${token}\n` : keychainAttributes(),
+    ),
     hasGrant: vi.fn(() => false),
     recordGrant: vi.fn(),
   };
@@ -39,7 +53,8 @@ describe("Copilot CLI selected Keychain item", () => {
     });
     const result = await resolveCopilotCliCredential(options, false, deps);
     expect(result).toMatchObject({ status: "resolved", token });
-    expect(deps.run).toHaveBeenCalledExactlyOnceWith(
+    expect(deps.run).toHaveBeenCalledTimes(2);
+    expect(deps.run).toHaveBeenLastCalledWith(
       "/usr/bin/security",
       [
         "find-generic-password",
@@ -55,6 +70,7 @@ describe("Copilot CLI selected Keychain item", () => {
     expect(deps.recordGrant).toHaveBeenCalledWith(
       "/synthetic/home/.copilot/config.json",
       "https://github.com:selected-user",
+      itemModifiedAt,
     );
     expect(JSON.stringify(result.report)).not.toContain(token);
   });
@@ -71,7 +87,9 @@ describe("Copilot CLI selected Keychain item", () => {
       const files = readdirSync(join(root, "quota-axi"));
       expect(files).toHaveLength(1);
       const file = join(root, "quota-axi", files[0]);
-      expect(readFileSync(file, "utf8")).toBe("granted\n");
+      expect(readFileSync(file, "utf8")).toBe(
+        `${JSON.stringify({ version: 1, itemModifiedAt })}\n`,
+      );
       expect(statSync(file).mode & 0o777).toBe(0o600);
       expect(files[0]).not.toContain("selected-user");
       expect(files[0]).not.toContain(token);
@@ -256,6 +274,7 @@ describe("Copilot CLI selected Keychain item", () => {
     expect(deps.hasGrant).toHaveBeenCalledWith(
       "/synthetic/home/.copilot/config.json",
       "https://github.com:selected-user",
+      itemModifiedAt,
     );
   });
   it.each([
